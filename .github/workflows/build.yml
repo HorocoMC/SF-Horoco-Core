@@ -51,8 +51,14 @@ jobs:
           from pathlib import Path
 
           log_path = Path(os.environ["GRADLE_LOG"])
-          excerpt = "".join(log_path.read_text(errors="replace").splitlines(keepends=True)[-60:])
-          excerpt = excerpt[-7000:]
+          lines = log_path.read_text(errors="replace").splitlines()
+          start = next((i for i, line in enumerate(lines) if line.strip() == "* What went wrong:"), None)
+          if start is not None:
+              end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith(("* Try:", "* Exception is:"))), len(lines))
+              excerpt = "\n".join(lines[start:end])
+          else:
+              excerpt = "\n".join(lines[-40:])
+          excerpt = excerpt[:3000]
           escaped = excerpt.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
           print(f"::error title=Gradle failure details::{escaped}")
           with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
