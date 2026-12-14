@@ -13,10 +13,12 @@ soulfire = "2.10.10"
 minecraft = { module = "com.mojang:minecraft", version.ref = "minecraft" }
 fabric-loader = { module = "net.fabricmc:fabric-loader", version.ref = "fabric-loader" }
 soulfire-mod = { module = "com.soulfiremc:mod", version.ref = "soulfire" }
-# SoulFire 在运行时提供 LambdaEvents 与 SLF4J，但其发布的 POM 未声明，
-# 因此这里用 compileOnly 保证编译期可见、运行期不重复打包。
+# SoulFire 在运行时提供 Adventure API、LambdaEvents 与 SLF4J，但其 mod POM 未声明这些依赖；
+# 使用 compileOnly 保证编译期可见且不重复打包。
+adventure-api = "net.kyori:adventure-api:5.2.0"
 lambdaevents = "net.lenni0451:LambdaEvents:2.4.2"
 slf4j-api = "org.slf4j:slf4j-api:2.0.20"
 junit-jupiter = "org.junit.jupiter:junit-jupiter:5.11.4"
+junit-platform-launcher = "org.junit.platform:junit-platform-launcher:1.11.4"
 
 [bundles]

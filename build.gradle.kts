@@ -83,13 +83,13 @@ allprojects {
                 includeGroup("org.cloudburstmc.netty")
             }
         }
-        maven("https://repo.codemc.org/repository/maven-public/") {
+        maven("https://repo.codemc.io/repository/maven-public/") {
             name = "CodeMC Repository"
             content {
                 includeGroup("com.soulfiremc")
             }
         }
-        maven("https://repo.codemc.org/repository/maven-snapshots/") {
+        maven("https://repo.codemc.io/repository/maven-snapshots/") {
             name = "CodeMC Snapshot Repository"
             mavenContent { snapshotsOnly() }
             content {
@@ -115,11 +115,13 @@ dependencies {
     implementation(libs.fabric.loader)
 
     implementation(libs.soulfire.mod)
-    // SoulFire provides these at runtime, but its published POM does not list them
+    // SoulFire provides these at runtime, but its mod POM does not declare them
+    compileOnly(libs.adventure.api)
     compileOnly(libs.lambdaevents)
     compileOnly(libs.slf4j.api)
 
     testImplementation(libs.junit.jupiter)
+    testRuntimeOnly(libs.junit.platform.launcher)
 }
 
 java {

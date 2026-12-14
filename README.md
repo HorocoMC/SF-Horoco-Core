@@ -39,6 +39,7 @@ src/main/java/com/soulfiremc/sfcore/
         ├── RotationAngles.java              # 不可变角度 record + 可复用 Mutable 输出
         ├── LookAtCalculator.java            # 零临时对象的 Mutable 热路径
         └── EntityFinder.java                 # 同维度、存活、非旁观实体查找
+.github/workflows/build.yml                  # Java 25 自动构建 / 测试 / JAR artifact
 src/main/resources/fabric.mod.json
 src/test/java/...                            # 数学与命令参数测试
 ```
@@ -146,6 +147,17 @@ CoreAPI.registerTickListener(ctx -> {
 `EntityFinder` 仅返回同时符合以下条件的目标：目标非 null、与自身在同一个 Level 实例、未被移除、
 `isAlive()`、`getHealth() > 0`、非 spectator、名称匹配。Minecraft 世界/实体对象不保证跨线程安全；
 查找必须在对应 Bot 的游戏/Tick 线程执行。高频场景可调用 `findOnlinePlayerOrNull(...)` 避免 `Optional` 包装。
+
+## GitHub Actions 自动构建
+
+`.github/workflows/build.yml` 会在任意分支 push、目标为 `main` 的 pull request，以及手动触发时运行：
+
+1. 安装 Temurin Java 25 并缓存 Gradle 依赖；
+2. 检出 SoulFire 2.10.10 对应的固定源码 revision，并执行 `:mod:publishToMavenLocal`，供插件构建使用；
+3. 执行 `./gradlew --no-daemon clean build --stacktrace`（包含测试）；
+4. 将 `build/libs/*.jar` 上传为本次 Actions run 的 artifact，保留 14 天。
+
+工作流从 SoulFire 2.10.10 的固定源码 revision 本地构建 `mod`，因为该版本的 Maven 坐标目前无法从公开仓库解析；这可以在不升级 SoulFire 依赖的前提下保持构建可复现。
 
 ## 构建与安装
 
