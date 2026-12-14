@@ -19,5 +19,6 @@ adventure-api = "net.kyori:adventure-api:5.2.0"
 lambdaevents = "net.lenni0451:LambdaEvents:2.4.2"
 slf4j-api = "org.slf4j:slf4j-api:2.0.20"
 junit-jupiter = "org.junit.jupiter:junit-jupiter:5.11.4"
+junit-platform-launcher = "org.junit.platform:junit-platform-launcher:1.11.4"
 
 [bundles]
