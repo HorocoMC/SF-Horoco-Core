@@ -1,0 +1,129 @@
+package com.soulfiremc.sfcore.api.command;
+
+import com.soulfiremc.sfcore.api.context.BotContext;
+import org.junit.jupiter.api.Test;
+
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * {@link CommandManager} 注册表与解析逻辑单元测试。
+ *
+ * <p>说明：完整的 {@code handleInput(bot, msg)} 分发路径需要真实的
+ * {@code BotConnection}（依赖 Minecraft 运行时），无法在纯单元测试中构造；
+ * 这里覆盖不依赖 Minecraft 的部分：前缀判定、注册/注销/查询与 null 防御。
+ * 端到端验证请在真实 SoulFire 中发送 {@code #ping}。</p>
+ */
+class CommandManagerTest {
+    /** 测试用假子命令，仅用于验证注册表的添加与移除。 */
+    private static final class FakeCommand implements ISubCommand {
+        private final String name;
+        FakeCommand(String name) {
+            this.name = name;
+        }
+
+        @Override
+        public String getName() {
+            return name;
+        }
+
+        @Override
+        public String getDescription() {
+            return "fake command for tests";
+        }
+
+        @Override
+        public void execute(BotContext ctx, String[] args) {
+            // 注册表测试不需要执行行为。
+        }
+    }
+
+    @Test
+    void builtInPingIsRegistered() {
+        var manager = CommandManager.getInstance();
+        assertTrue(manager.getCommand("ping").isPresent());
+        assertTrue(manager.getCommand("PING").isPresent(), "command lookup must be case-insensitive");
+    }
+
+    @Test
+    void registerAndUnregister() {
+        var manager = CommandManager.getInstance();
+        var fake = new FakeCommand("unittest-cmd");
+        manager.registerCommand(fake);
+        try {
+            assertTrue(manager.getCommand("unittest-cmd").isPresent());
+            assertTrue(manager.getCommand("UNITTEST-CMD").isPresent());
+        } finally {
+            manager.unregisterCommand("unittest-cmd");
+        }
+        assertFalse(manager.getCommand("unittest-cmd").isPresent());
+    }
+
+    @Test
+    void registerRejectsWhitespaceInCommandName() {
+        var manager = CommandManager.getInstance();
+        assertThrows(IllegalArgumentException.class,
+            () -> manager.registerCommand(new FakeCommand("invalid command")));
+    }
+
+    @Test
+    void parseSplitsCommandNameAndArguments() {
+        var manager = CommandManager.getInstance();
+        var parsed = manager.parseInput("#FoLlOw Steve  64");
+        assertTrue(parsed.isPresent());
+        assertEquals("follow", parsed.orElseThrow().name());
+        assertArrayEquals(new String[]{"Steve", "64"}, parsed.orElseThrow().args());
+    }
+
+    @Test
+    void parseRejectsNonCommandsAndPrefixOnlyInput() {
+        var manager = CommandManager.getInstance();
+        assertFalse(manager.parseInput("hello").isPresent());
+        assertFalse(manager.parseInput("#  ").isPresent());
+        assertFalse(manager.parseInput(null).isPresent());
+    }
+
+    @Test
+    void isCommandChecksPrefix() {
+        var manager = CommandManager.getInstance();
+        assertTrue(manager.isCommand("#ping"));
+        assertTrue(manager.isCommand("#"));
+        assertFalse(manager.isCommand("ping"));
+        assertFalse(manager.isCommand(""));
+        assertFalse(manager.isCommand(null));
+    }
+
+    @Test
+    void handleInputIsNullSafe() {
+        var manager = CommandManager.getInstance();
+        // bot 为 null 时直接返回 false，绝不抛 NPE。
+        assertFalse(manager.handleInput(null, "#ping"));
+        assertFalse(manager.handleInput(null, null));
+        assertFalse(manager.handleInput(null, "hello"));
+    }
+
+    @Test
+    void handleInputIgnoresNonCommands() {
+        var manager = CommandManager.getInstance();
+        // 非命令消息返回 false（bot 为 null 也先走防御分支）。
+        assertFalse(manager.handleInput(null, "just a chat message"));
+        assertFalse(manager.handleInput(null, ""));
+    }
+
+    @Test
+    void prefixIsConfigurable() {
+        var manager = CommandManager.getInstance();
+        var original = manager.prefix();
+        try {
+            manager.setPrefix("!");
+            assertEquals("!", manager.prefix());
+            assertTrue(manager.isCommand("!ping"));
+            assertFalse(manager.isCommand("#ping"));
+        } finally {
+            manager.setPrefix(original);
+        }
+    }
+}

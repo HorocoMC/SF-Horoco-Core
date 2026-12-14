@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "id": "sf-core",
+  "version": "${version}",
+  "name": "sf-core",
+  "description": "${description}",
+  "authors": [
+    "SoulFire"
+  ],
+  "contact": {
+    "website": "https://github.com/HorocoMC/SoulFire-Core"
+  },
+  "license": "MIT",
+  "environment": "client",
+  "entrypoints": {
+    "main": [
+      "com.soulfiremc.sfcore.CoreMod"
+    ]
+  },
+  "depends": {
+    "fabricloader": "*",
+    "minecraft": "*",
+    "soulfire": "*"
+  }
+}
