@@ -33,12 +33,28 @@ public final class CoreAPI {
      * 获取指定假人的上下文；若不存在则新建并注册后返回。
      *
      * @param bot 假人连接，不能为 null
-     * @return 该假人的上下文，永不为 null
-     * @throws NullPointerException 若 {@code bot} 为 null
+     * @return 该假人的活动上下文
+     * @throws NullPointerException   若 {@code bot} 为 null
+     * @throws IllegalStateException 若 Bot 已进入断线流程
      */
     public static BotContext getBotContext(BotConnection bot) {
         Objects.requireNonNull(bot, "bot must not be null");
         return BotContextManager.getInstance().getOrCreate(bot);
+    }
+
+    /**
+     * 主动移除指定 Bot 的上下文并执行其 attachment 清理钩子。
+     *
+     * <p><strong>Thread-safe：</strong>可与 Bot Tick、命令和 SoulFire 断线事件并发调用；实际清理
+     * 幂等地由 {@link BotContext#close()} 完成。</p>
+     *
+     * @param bot Bot 连接，不能为 null
+     * @return 被移除且已关闭的 Context；不存在时为空
+     * @throws NullPointerException 若 {@code bot} 为 null
+     */
+    public static Optional<BotContext> removeBotContext(BotConnection bot) {
+        Objects.requireNonNull(bot, "bot must not be null");
+        return BotContextManager.getInstance().remove(bot);
     }
 
     /**

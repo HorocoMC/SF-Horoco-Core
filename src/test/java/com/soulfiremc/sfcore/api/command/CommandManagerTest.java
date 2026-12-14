@@ -3,6 +3,8 @@ package com.soulfiremc.sfcore.api.command;
 import com.soulfiremc.sfcore.api.context.BotContext;
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
+
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -75,7 +77,36 @@ class CommandManagerTest {
         var parsed = manager.parseInput("#FoLlOw Steve  64");
         assertTrue(parsed.isPresent());
         assertEquals("follow", parsed.orElseThrow().name());
-        assertArrayEquals(new String[]{"Steve", "64"}, parsed.orElseThrow().args());
+        assertArrayEquals(new String[]{"Steve", "64"}, parsed.orElseThrow().rawArguments());
+    }
+
+    @Test
+    void typedArgumentsSupportPatternMatchingAndNamedOptions() {
+        var option = CommandArgument.parse("--radius=8");
+        var matched = switch (option) {
+            case CommandArgument.Option parsed -> parsed.name() + "=" + parsed.value().orElseThrow();
+            case CommandArgument.Positional positional -> positional.value();
+        };
+        assertEquals("radius=8", matched);
+
+        var manager = CommandManager.getInstance();
+        var invocation = manager.parseInput("#follow Steve --radius=8").orElseThrow();
+        assertEquals("follow", invocation.name());
+        assertEquals(List.of("Steve"), invocation.positionalArguments());
+        assertEquals("8", invocation.option("radius").orElseThrow().value().orElseThrow());
+        assertArrayEquals(new String[]{"Steve", "--radius=8"}, invocation.rawArguments());
+    }
+
+    @Test
+    void malformedNamelessOptionRemainsPositionalAndInvocationIsDefensive() {
+        var malformed = CommandArgument.parse("--=value");
+        assertEquals(new CommandArgument.Positional("--=value"), malformed);
+
+        var invocation = CommandManager.getInstance()
+            .parseInput("#follow Steve --radius=8").orElseThrow();
+        var rawCopy = invocation.rawArguments();
+        rawCopy[0] = "mutated";
+        assertArrayEquals(new String[]{"Steve", "--radius=8"}, invocation.rawArguments());
     }
 
     @Test

@@ -3,43 +3,38 @@ package com.soulfiremc.sfcore.api.command;
 import com.soulfiremc.sfcore.api.context.BotContext;
 
 /**
- * sf-core 聊天子命令接口。
+ * 原始字符串参数兼容的 sf-core 聊天子命令接口。
  *
- * <p>后续插件（Behavior、AI、集群编队等）只需实现本接口并通过
- * {@code CoreAPI.registerCommand(...)} 注册，即可响应以命令前缀（默认 {@code #}）
- * 开头的聊天消息。例如实现一个名为 {@code follow} 的子命令后，
- * 在游戏内发送 {@code #follow Steve} 即可触发。</p>
+ * <p>通过 {@code CoreAPI.registerCommand(...)} 注册后，可响应 {@code #name args...}。
+ * 若需要 Java 25 的结构化参数与 record-pattern switch，请实现
+ * {@link TypedSubCommand}；两种命令均由 {@link CommandManager} 安全分发。</p>
  *
- * <p>实现要求：</p>
- * <ul>
- *   <li>{@link #getName()} 必须返回不含前缀、空白的唯一命令名（不区分大小写匹配）；</li>
- *   <li>{@link #execute(BotContext, String[])} 可能在任意假人的 Tick/聊天线程中被调用，
- *       实现必须线程安全，且不应长时间阻塞；</li>
- *   <li>实现内部应自行处理 Minecraft 原生对象（如 {@code level()}、{@code player}）的
- *       null 情况；未捕获的异常会被 {@link CommandManager} 捕获并记录日志，
- *       不会导致假人 Tick 中断。</li>
- * </ul>
+ * <p><strong>Thread-safe：</strong>同一命令实现可能由多个 Bot 的聊天事件并发调用，
+ * 因此实现必须自行同步共享可变状态，并避免在回调中长时间阻塞。</p>
  */
 public interface ISubCommand {
     /**
-     * 子命令名（不含前缀，例如 {@code "ping"} 对应输入 {@code #ping}）。
+     * 子命令名，不含 {@code #} 等前缀；命令名不能包含空白。
      *
-     * @return 命令名，不能为 null 或空白
+     * @return 命令名（匹配时忽略大小写）
      */
     String getName();
 
     /**
-     * 子命令的简短描述（用于帮助输出与日志）。
+     * 子命令简短说明。
      *
-     * @return 描述文本，不能为 null
+     * @return 描述文本
      */
     String getDescription();
 
     /**
-     * 执行子命令。
+     * 执行原始字符串参数形式的子命令。
      *
-     * @param ctx  触发命令的假人上下文（已由 {@link CommandManager} 解析好），永不为 null
-     * @param args 命令参数（已按空白切分，不含命令名本身），永不为 null
+     * <p>参数数组不含命令名；每次分发均创建独立数组，命令实现可安全修改该数组自身，
+     * 但不得假设同一 Bot 的多条聊天命令会串行到达。</p>
+     *
+     * @param ctx 触发命令的 Bot Context
+     * @param args 命令参数文本，不含命令名
      */
     void execute(BotContext ctx, String[] args);
 }

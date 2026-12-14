@@ -1,8 +1,9 @@
 package com.soulfiremc.sfcore.api.context;
 
+import com.soulfiremc.server.api.event.bot.BotConnectionRemovedEvent;
+import com.soulfiremc.server.api.event.bot.BotDisconnectedEvent;
 import com.soulfiremc.server.bot.BotConnection;
 
-import java.util.Collection;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
@@ -12,98 +13,147 @@ import java.util.concurrent.ConcurrentMap;
 /**
  * 假人上下文单例管理器。
  *
- * <p>维护 {@code BotConnection -> BotContext} 的全局映射，保证每个假人连接
- * 在其生命周期内始终对应同一个 {@link BotContext} 实例（上下文隔离的根基）。</p>
+ * <p>维护 {@code BotConnection -> BotContext} 映射，使每个在线 Bot 有独立上下文。SoulFire
+ * 2.10.10 在 {@code BotDisconnectedEvent} 和 {@code BotConnectionRemovedEvent} 中触发移除；
+ * Tick 路径还会检查真实 API {@link BotConnection#isDisconnecting()} 作为兜底。每个移除操作都会
+ * 关闭 Context、运行所有 attachment 清理钩子，并释放其对 BotConnection 的强引用。</p>
  *
- * <p>线程安全：内部使用 {@link ConcurrentHashMap}。
- * {@link #getOrCreate(BotConnection)} 使用 {@code computeIfAbsent} 保证
- * 同一个连接并发调用时只会创建一个上下文。</p>
- *
- * <p>生命周期：假人被移除时（{@code BotConnectionRemovedEvent}），
- * {@code CorePlugin} 会调用 {@link #remove(BotConnection)} 清理映射，
- * 防止已断线假人的上下文长期驻留造成内存泄漏。</p>
+ * <p><strong>Thread-safe：</strong>内部使用 {@link ConcurrentHashMap}；同一 Bot 的创建/清理通过
+ * {@code compute} 和并发 map 的原子 remove 协调。Bot 断开与创建竞争时，创建方会二次检查状态，
+ * 避免离线 Bot 的 Context 留在映射中。</p>
  */
 public final class BotContextManager {
-    /** 全局唯一实例（急切初始化，类加载时创建）。 */
     private static final BotContextManager INSTANCE = new BotContextManager();
 
-    /** 假人连接 -> 上下文映射。 */
+    /** Bot 连接到其隔离 Context 的全局并发映射。 */
     private final ConcurrentMap<BotConnection, BotContext> contexts = new ConcurrentHashMap<>();
 
-    /** 私有构造，强制单例。 */
     private BotContextManager() {
     }
 
     /**
-     * 获取单例实例。
+     * 获取唯一的全局管理器实例。
      *
-     * @return 全局唯一的 {@code BotContextManager}
+     * @return 单例
      */
     public static BotContextManager getInstance() {
         return INSTANCE;
     }
 
     /**
-     * 获取指定假人的上下文；若不存在则新建并注册后返回。
-     * 同一个连接多次调用返回同一个实例。
+     * 获取指定 Bot 的 Context；若当前没有活动 Context 则创建。
      *
-     * @param bot 假人连接，不能为 null
-     * @return 该假人的上下文，永不为 null
-     * @throws NullPointerException 若 {@code bot} 为 null
+     * <p>在插入前后都会读取 SoulFire 的 {@link BotConnection#isDisconnecting()} 状态，
+     * 避免与断线事件并发时留下新的孤儿 Context。</p>
+     *
+     * @param bot Bot 连接，不能为 null
+     * @return 该 Bot 的活动 Context
+     * @throws NullPointerException     若 {@code bot} 为 null
+     * @throws IllegalStateException   若 Bot 已进入断线流程
      */
     public BotContext getOrCreate(BotConnection bot) {
         Objects.requireNonNull(bot, "bot must not be null");
-        return contexts.computeIfAbsent(bot, BotContext::new);
+        if (bot.isDisconnecting()) {
+            remove(bot);
+            throw new IllegalStateException("Cannot create a BotContext for a disconnecting bot");
+        }
+
+        var context = contexts.compute(bot, (connection, current) ->
+            current == null || current.isClosed() ? new BotContext(connection) : current);
+
+        // disconnect 可能刚好发生在初次检查与 compute 之间。
+        if (bot.isDisconnecting()) {
+            remove(bot);
+            throw new IllegalStateException("Bot disconnected while its BotContext was being created");
+        }
+        return context;
     }
 
     /**
-     * 仅查询指定假人的上下文，不创建。
+     * 查询指定 Bot 的活动 Context，不会创建新实例。
      *
-     * @param bot 假人连接，不能为 null
-     * @return 已存在的上下文；若不存在返回 {@link Optional#empty()}
+     * @param bot Bot 连接，不能为 null
+     * @return 活动 Context；不存在或正在关闭时为空
      * @throws NullPointerException 若 {@code bot} 为 null
      */
     public Optional<BotContext> get(BotConnection bot) {
         Objects.requireNonNull(bot, "bot must not be null");
-        return Optional.ofNullable(contexts.get(bot));
+        var context = contexts.get(bot);
+        return context == null || context.isClosed() ? Optional.empty() : Optional.of(context);
     }
 
     /**
-     * 移除指定假人的上下文（假人断线/被移除时调用）。
+     * 从全局映射移除指定 Bot 的 Context，并同步执行其清理流程。
      *
-     * @param bot 假人连接，不能为 null
-     * @return 被移除的上下文；若不存在返回 {@link Optional#empty()}
+     * <p>幂等：SoulFire 会先后发出 disconnected 与 removed 事件，重复调用只会关闭一次。</p>
+     *
+     * @param bot Bot 连接，不能为 null
+     * @return 被移除的 Context（此时已关闭）；不存在时为空
      * @throws NullPointerException 若 {@code bot} 为 null
      */
     public Optional<BotContext> remove(BotConnection bot) {
         Objects.requireNonNull(bot, "bot must not be null");
-        return Optional.ofNullable(contexts.remove(bot));
+        var context = contexts.remove(bot);
+        if (context == null) {
+            return Optional.empty();
+        }
+        context.close();
+        return Optional.of(context);
     }
 
     /**
-     * 返回当前所有已注册上下文的只读快照视图。
-     * 返回的是弱一致性快照，遍历期间的增删不会抛出
-     * {@link java.util.ConcurrentModificationException}。
+     * SoulFire 2.10.10 Bot 断线事件的生命周期入口。可以安全重复调用。
      *
-     * @return 上下文集合的不可变快照
+     * @param event 断线事件；null 或缺少连接时安全忽略
      */
-    public Collection<BotContext> allContexts() {
-        return List.copyOf(contexts.values());
+    public void onBotDisconnected(BotDisconnectedEvent event) {
+        if (event != null && event.connection() != null) {
+            remove(event.connection());
+        }
     }
 
     /**
-     * 返回当前已注册的上下文数量。
+     * SoulFire 已从 InstanceManager 移除 Bot 时的二次清理入口。
      *
-     * @return 上下文数量
+     * @param event 连接移除事件；null 或缺少连接时安全忽略
+     */
+    public void onBotRemoved(BotConnectionRemovedEvent event) {
+        if (event != null && event.connection() != null) {
+            remove(event.connection());
+        }
+    }
+
+    /**
+     * 返回所有活动 Context 的不可变快照。
+     *
+     * <p><strong>Thread-safe：</strong>底层 ConcurrentHashMap 的弱一致迭代不会抛并发修改异常；
+     * 返回值与后续 map 修改相互独立。</p>
+     *
+     * @return 活动上下文的不可变快照
+     */
+    public List<BotContext> allContexts() {
+        return contexts.values().stream().filter(context -> !context.isClosed()).toList();
+    }
+
+    /**
+     * 返回映射中当前活动 Context 的数量。
+     *
+     * @return Context 数量
      */
     public int size() {
-        return contexts.size();
+        return (int) contexts.values().stream().filter(context -> !context.isClosed()).count();
     }
 
     /**
-     * 清空全部上下文（仅供测试或插件卸载时使用）。
+     * 移除并关闭当前可见的全部 Context。
+     *
+     * <p>主要供测试和插件停止流程使用；运行时每个 Bot 应通过 SoulFire 生命周期事件单独移除。</p>
      */
     public void clear() {
-        contexts.clear();
+        contexts.forEach((bot, context) -> {
+            if (contexts.remove(bot, context)) {
+                context.close();
+            }
+        });
     }
 }

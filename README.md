@@ -1,7 +1,7 @@
 # SoulFire-Core（sf-core）
 
-SoulFire 平台的核心基础设施插件：为后续的动作（Behavior）、AI 与集群编队插件提供
-**上下文隔离、命令注册总线、Tick 事件分发与安全数学工具**。
+SoulFire 平台的核心基础设施插件：为后续 Behavior、AI 与集群编队插件提供
+**Bot 上下文隔离、命令总线、零临时对象 Tick 广播、资源生命周期清理与安全数学工具**。
 
 | 项目 | 版本 |
 | --- | --- |
@@ -9,109 +9,150 @@ SoulFire 平台的核心基础设施插件：为后续的动作（Behavior）、
 | 插件编译 / Fabric 宿主 API | Minecraft 26.3 |
 | Bot 连接目标协议（本部署） | Minecraft 1.21.11 |
 | Fabric Loader | 0.19.5 |
-| Java | 25（虚拟线程、Record、Pattern Matching） |
-| 插件 ID | `sf-core` |
+| Java | 25 |
 
-> **版本区分：** 这里的 Minecraft 26.3 是 SoulFire 2.10.10 自身 Fabric 客户端运行时及插件 API 的编译版本；
-> 你使用的 1.21.11 是 Bot 连接远程游戏服务器时所选的目标协议版本。两者用途不同，
-> 不应把 `gradle/libs.versions.toml` 中的 `minecraft` 改成 1.21.11：插件需要与 SoulFire 宿主的
-> Minecraft 类和二进制 API 对齐。请继续在 SoulFire 的 Bot / 协议设置中选择 1.21.11。
+> **版本区分：** `gradle/libs.versions.toml` 中的 Minecraft 版本是 SoulFire 2.10.10 插件运行时的编译 API，
+> 其 2.10.10 源码声明 `minecraft_version=26.3`。本部署的 Bot 目标协议为 Minecraft 1.21.11，
+> 应在 SoulFire 的 Bot / 协议设置中选择；它不是 sf-core 的 `com.mojang:minecraft` 编译依赖版本。
 
-## 目录结构
+## 核心源码
 
 ```
 src/main/java/com/soulfiremc/sfcore/
-├── CoreMod.java                      # Fabric 入口：SoulFireAPI.loadPlugin(new CorePlugin())
-├── CorePlugin.java                   # SoulFire 外部插件：桥接初始化、Tick、聊天与移除事件
+├── CoreMod.java                            # Fabric 入口：SoulFireAPI.loadPlugin(new CorePlugin())
+├── CorePlugin.java                         # 桥接 init / tick / disconnect / remove / chat 事件
 └── api/
-    ├── CoreAPI.java                  # 统一外观（Facade）：后续插件只依赖它
+    ├── CoreAPI.java                        # 统一 Facade
     ├── context/
-    │   ├── BotContext.java           # 单假人上下文：ConcurrentHashMap 动态组件挂载
-    │   └── BotContextManager.java    # 单例：BotConnection -> BotContext 映射
+    │   ├── BotContext.java                 # 并发 attachments、清理钩子、断开后释放 Bot 引用
+    │   ├── BotContextAttachment.java        # 生命周期 attachment 接口
+    │   └── BotContextManager.java           # Bot -> Context 并发单例映射与离线清理
     ├── command/
-    │   ├── ISubCommand.java          # 聊天子命令接口
-    │   └── CommandManager.java       # 命令注册表 + 前缀判定/参数切分/分发（含内置 #ping）
-    ├── math/
-    │   ├── LookAtCalculator.java     # 视角 Yaw/Pitch 计算（纯函数）
-    │   └── EntityFinder.java         # 在线玩家安全查找（null/移除/死亡防御）
-    └── event/
-        └── EventBus.java             # Tick 广播总线（BotTickCallback 订阅）
-src/main/resources/fabric.mod.json    # Fabric 模组元数据
-src/test/java/...                     # 纯逻辑单元测试（视角数学、命令解析）
+    │   ├── ISubCommand.java                # 原始 String[] 参数兼容接口
+    │   ├── TypedSubCommand.java             # Java 25 typed 参数子命令接口
+    │   ├── CommandArgument.java             # sealed Positional / Option record
+    │   ├── CommandInvocation.java           # 不可变命令参数记录
+    │   └── CommandManager.java              # 并发注册、switch pattern dispatch、内置 #ping
+    ├── event/
+    │   └── EventBus.java                    # Tick listener 快照，热路径不创建 iterator
+    └── math/
+        ├── RotationAngles.java              # 不可变角度 record + 可复用 Mutable 输出
+        ├── LookAtCalculator.java            # 零临时对象的 Mutable 热路径
+        └── EntityFinder.java                 # 同维度、存活、非旁观实体查找
+src/main/resources/fabric.mod.json
+src/test/java/...                            # 数学与命令参数测试
 ```
 
-## 与任务规范的 API 对照
+## Zero-GC 视角计算
 
-任务规范中的包名与方法名为示意写法，实际 SoulFire 2.10.10 的 API 如下
-（均已对照 SoulFire 2.10.10 源码核实）：
-
-| 规范写法 | 真实 API（2.10.10） | 说明 |
-| --- | --- | --- |
-| `com.soulfiremc.api.*` | `com.soulfiremc.server.api.*` | SoulFire 官方 API 包名 |
-| `com.soulfiremc.api.plugin.Plugin` | `com.soulfiremc.server.api.ExternalPlugin` | 外部插件基类（`Plugin` 为 sealed 基类） |
-| `SoulFireAPI.loadPlugin(...)` | `com.soulfiremc.server.api.SoulFireAPI.loadPlugin(...)` | 一致 |
-| `BotConnection` | `com.soulfiremc.server.bot.BotConnection` | 一致 |
-| `bot.sendChat(...)` | `bot.sendChatMessage(...)` | 官方发送聊天方法（内部已做 player null 防御） |
-| `self.level().players()` | `self.level() instanceof ClientLevel` 后取 `players()` | `Entity.level()` 声明类型为 `Level`，需收窄到 `ClientLevel` |
-| 每 Tick 遍历所有在线 Bot | 监听 `BotPostTickEvent` 逐假人分发 | 每个在线假人每 Tick 触发一次，等价于遍历 |
-
-## 给后续插件的使用示例
+普通调用返回不可变记录（适合命令、低频业务）；Bot 每 Tick 应复用输出容器：
 
 ```java
-// 1. 注册聊天子命令：游戏内发送 #follow Steve 触发
-CoreAPI.registerCommand(new ISubCommand() {
+// 每个 Bot / Tick 执行线程独占一个 scratch holder，不要跨 Bot 或跨线程共享。
+private final RotationAngles.Mutable rotationScratch = new RotationAngles.Mutable();
+
+var selfEye = self.getEyePosition();
+var targetEye = target.getEyePosition();
+LookAtCalculator.getLookAtAngles(
+    selfEye.x, selfEye.y, selfEye.z,
+    targetEye.x, targetEye.y, targetEye.z,
+    rotationScratch);
+bot.rotationControl().lookTo(rotationScratch.yaw(), rotationScratch.pitch());
+```
+
+带输出容器的重载只用 primitive 局部变量和一个 `long` 装载两个 float 位模式；正常路径不创建
+数组、记录或临时对象。平方距离先进行近零阈值判断；只有之后计算 Pitch 时才取水平距离。
+如果无需零分配，可以使用 `RotationAngles getLookAtAngles(...)`。
+
+## 结构化子命令（Java 25 switch pattern matching）
+
+`TypedSubCommand` 获取不可变 `CommandInvocation`；位置参数和 `--option=value` 使用 sealed record
+表示，可在 switch 中穷尽匹配：
+
+```java
+CoreAPI.registerCommand(new TypedSubCommand() {
     @Override public String getName() { return "follow"; }
-    @Override public String getDescription() { return "Follow a player."; }
-    @Override public void execute(BotContext ctx, String[] args) {
-        // 参数与 Minecraft 原生对象都可能尚未就绪，先做边界检查。
-        if (args.length == 0) return;
+    @Override public String getDescription() { return "Look at an online player."; }
+
+    @Override
+    public void execute(BotContext ctx, CommandInvocation invocation) {
+        var targetName = invocation.positionalArguments().stream().findFirst().orElse(null);
+        if (targetName == null) return;
+
         var bot = ctx.connection();
         var minecraft = bot.minecraft();
         if (minecraft == null || minecraft.player == null) return;
-        var self = minecraft.player;
-        var target = EntityFinder.findOnlinePlayer(self, args[0]);
-        target.ifPresent(player -> {
-            var angles = LookAtCalculator.getLookAtAngles(
-                self.getX(), self.getEyeY(), self.getZ(),
-                player.getX(), player.getEyeY(), player.getZ());
-            bot.rotationControl().lookTo(angles[0], angles[1]);
-        });
+        var target = EntityFinder.findOnlinePlayerOrNull(minecraft.player, targetName);
+        if (target == null) return;
+
+        var selfEye = minecraft.player.getEyePosition();
+        var targetEye = target.getEyePosition();
+        var angles = LookAtCalculator.getLookAtAngles(
+            selfEye.x, selfEye.y, selfEye.z,
+            targetEye.x, targetEye.y, targetEye.z);
+        bot.rotationControl().lookTo(angles.yaw(), angles.pitch());
+
+        var radius = invocation.option("radius")
+            .flatMap(CommandArgument.Option::value)
+            .map(Integer::parseInt)
+            .orElse(6);
     }
 });
-
-// 2. 订阅 Tick：每个假人每 Tick 触发
-CoreAPI.registerTickListener(ctx -> {
-    // 读取本插件挂载在该假人上的组件状态（上下文隔离）
-    ctx.getAttachment(MyAiState.class).ifPresent(state -> state.tick(ctx));
-});
-
-// 3. 挂载组件状态
-CoreAPI.getBotContext(bot).setAttachment(MyAiState.class, new MyAiState());
 ```
+
+旧式 `ISubCommand.execute(BotContext, String[])` 仍受支持；它接收参数原文，不含命令名。
+
+## 生命周期附件
+
+Context 被移除、清空，或 attachment 被替换/单独移除时，会调用清理钩子。attachment 可实现
+`BotContextAttachment` 或 `AutoCloseable`：
+
+```java
+final class FollowState implements BotContextAttachment {
+    @Override
+    public void onDetach(BotContext ctx) {
+        // 解除自己的订阅并清空可能引用 Entity / Level 的字段。
+    }
+}
+```
+
+SoulFire 2.10.10 的真实事件名为 `BotDisconnectedEvent` 与 `BotConnectionRemovedEvent`；
+sf-core 在两种事件中幂等清理。Tick 还检查 `BotConnection.isDisconnecting()`，因为该版本没有
+通用的 `isConnected()` getter。`BotContext.close()` 运行所有 attachment 钩子并清空映射；
+完成后它会清空自身的 BotConnection 强引用，降低暂存 Context 间接持有 `Minecraft`、`LocalPlayer`
+或 `ClientLevel` 的风险。
+
+```java
+// 零 Optional 分配读取路径，可用于每 Tick 的组件查找。
+var state = ctx.getAttachmentOrNull(FollowState.class);
+if (state != null) state.tick(ctx);
+```
+
+## Tick 订阅与异常隔离
+
+```java
+CoreAPI.registerTickListener(ctx -> {
+    var state = ctx.getAttachmentOrNull(FollowState.class);
+    if (state != null) state.tick(ctx);
+});
+```
+
+监听器使用 `CopyOnWriteArrayList` 管理动态注册；注册/注销时重建 volatile 数组快照。每 Bot Tick
+只读取并遍历数组，不分配 `CopyOnWriteArrayList` iterator。每个回调独立捕获 `Throwable` 并记录 Bot 名，
+单个插件故障不会中断其他 listener。
+
+## 严格实体有效性
+
+`EntityFinder` 仅返回同时符合以下条件的目标：目标非 null、与自身在同一个 Level 实例、未被移除、
+`isAlive()`、`getHealth() > 0`、非 spectator、名称匹配。Minecraft 世界/实体对象不保证跨线程安全；
+查找必须在对应 Bot 的游戏/Tick 线程执行。高频场景可调用 `findOnlinePlayerOrNull(...)` 避免 `Optional` 包装。
 
 ## 构建与安装
 
 ```bash
-# 需要 JDK 25（Gradle toolchain 会自动准备）
+# 需要 JDK 25
 ./gradlew build
-
-# 产物位于 build/libs/sf-core-1.0.0-SNAPSHOT.jar
-# 复制到 SoulFire 后端目录的 minecraft/mods/ 下，重启 SoulFire 即可
-```
-
-运行单元测试：
-
-```bash
 ./gradlew test
+
+# jar 位于 build/libs/，放入 SoulFire 的 minecraft/mods/ 后重启。
 ```
-
-## 设计约束落实
-
-1. **工业级健壮性**：所有触及 Minecraft 原生对象（`level()`、`minecraft.player`、
-   `getName()` 等）的位置均做防御性 null 校验；`EntityFinder` 额外过滤
-   `isRemoved()` 与生命值 `<= 0` 的实体。
-2. **线程安全**：`BotContext.attachments` 与 `BotContextManager` 映射使用
-   `ConcurrentHashMap`；命令注册表使用 `ConcurrentHashMap`（命令名小写归一）；
-   Tick 监听器使用 `CopyOnWriteArrayList`（分发快照、故障隔离）。
-3. **故障隔离**：子命令与 Tick 回调的异常均被捕获并记录日志，不中断假人运行。
-4. **生命周期清理**：假人被移除时自动清理其 `BotContext`，防止内存泄漏。
