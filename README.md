@@ -153,8 +153,11 @@ CoreAPI.registerTickListener(ctx -> {
 `.github/workflows/build.yml` 会在任意分支 push、目标为 `main` 的 pull request，以及手动触发时运行：
 
 1. 安装 Temurin Java 25 并缓存 Gradle 依赖；
-2. 执行 `./gradlew --no-daemon clean build --stacktrace`（包含测试）；
-3. 将 `build/libs/*.jar` 上传为本次 Actions run 的 artifact，保留 14 天。
+2. 检出 SoulFire 2.10.10 对应的固定源码 revision，并执行 `:mod:publishToMavenLocal`，供插件构建使用；
+3. 执行 `./gradlew --no-daemon clean build --stacktrace`（包含测试）；
+4. 将 `build/libs/*.jar` 上传为本次 Actions run 的 artifact，保留 14 天。
+
+工作流从 SoulFire 2.10.10 的固定源码 revision 本地构建 `mod`，因为该版本的 Maven 坐标目前无法从公开仓库解析；这可以在不升级 SoulFire 依赖的前提下保持构建可复现。
 
 ## 构建与安装
 

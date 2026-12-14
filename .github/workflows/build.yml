@@ -13,14 +13,14 @@ permissions:
   contents: read
 
 concurrency:
-  group: build-${{ github.workflow }}-${{ github.ref }}
+  group: build-${{ github.workflow }}-${{ github.event.pull_request.head.sha || github.sha }}
   cancel-in-progress: true
 
 jobs:
   build:
     name: Build and test (Java 25)
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
 
     steps:
       - name: Check out source
@@ -35,6 +35,28 @@ jobs:
       - name: Set up Gradle and cache dependencies
         uses: gradle/actions/setup-gradle@v6
 
+      - name: Fetch pinned SoulFire 2.10.10 source
+        run: |
+          mkdir -p .ci
+          git clone --depth 1 --branch 2.10.10 https://github.com/soulfiremc-com/SoulFire.git .ci/soulfire
+          test "$(git -C .ci/soulfire rev-parse HEAD)" = "cc79952a21e8b956b55d0e7d5f8e349c097aea7d"
+          grep -Fxq 'maven_version=2.10.10' .ci/soulfire/gradle.properties
+
+      - name: Build SoulFire mod into the local Maven repository
+        id: upstream
+        working-directory: .ci/soulfire
+        run: |
+          set -o pipefail
+          ./gradlew --no-daemon --max-workers=2 :mod:publishToMavenLocal --stacktrace --console=plain 2>&1 | tee "$RUNNER_TEMP/soulfire-build.log"
+
+      - name: Verify SoulFire mod was published locally
+        run: |
+          artifact="$HOME/.m2/repository/com/soulfiremc/mod/2.10.10/mod-2.10.10.jar"
+          if [[ ! -f "$artifact" ]]; then
+            echo "::error title=SoulFire Maven artifact missing::Expected $artifact after publishing the pinned SoulFire source."
+            exit 1
+          fi
+
       - name: Build and run tests
         id: build
         run: |
@@ -42,15 +64,23 @@ jobs:
           ./gradlew --no-daemon clean build --stacktrace --console=plain 2>&1 | tee "$RUNNER_TEMP/gradle-build.log"
 
       - name: Report Gradle failure details
-        if: failure() && steps.build.outcome == 'failure'
+        if: failure() && (steps.upstream.outcome == 'failure' || steps.build.outcome == 'failure')
         env:
-          GRADLE_LOG: ${{ runner.temp }}/gradle-build.log
+          UPSTREAM_OUTCOME: ${{ steps.upstream.outcome }}
+          BUILD_OUTCOME: ${{ steps.build.outcome }}
+          UPSTREAM_LOG: ${{ runner.temp }}/soulfire-build.log
+          BUILD_LOG: ${{ runner.temp }}/gradle-build.log
         run: |
           python3 - <<'PY'
           import os
           from pathlib import Path
 
-          log_path = Path(os.environ["GRADLE_LOG"])
+          if os.environ["UPSTREAM_OUTCOME"] == "failure":
+              log_path = Path(os.environ["UPSTREAM_LOG"])
+              title = "SoulFire 2.10.10 source build failure"
+          else:
+              log_path = Path(os.environ["BUILD_LOG"])
+              title = "Plugin Gradle build failure"
           lines = log_path.read_text(errors="replace").splitlines()
           start = next((i for i, line in enumerate(lines) if line.strip() == "* What went wrong:"), None)
           if start is not None:
@@ -60,9 +90,9 @@ jobs:
               excerpt = "\n".join(lines[-40:])
           excerpt = excerpt[:3000]
           escaped = excerpt.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
-          print(f"::error title=Gradle failure details::{escaped}")
+          print(f"::error title={title}::{escaped}")
           with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
-              summary.write("## Gradle build failure details\n\n```text\n")
+              summary.write(f"## {title}\n\n```text\n")
               summary.write(excerpt)
               summary.write("\n```\n")
           PY
