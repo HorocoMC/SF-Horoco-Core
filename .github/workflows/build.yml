@@ -36,7 +36,30 @@ jobs:
         uses: gradle/actions/setup-gradle@v6
 
       - name: Build and run tests
-        run: ./gradlew --no-daemon clean build --stacktrace
+        id: build
+        run: |
+          set -o pipefail
+          ./gradlew --no-daemon clean build --stacktrace --console=plain 2>&1 | tee "$RUNNER_TEMP/gradle-build.log"
+
+      - name: Report Gradle failure details
+        if: failure() && steps.build.outcome == 'failure'
+        env:
+          GRADLE_LOG: ${{ runner.temp }}/gradle-build.log
+        run: |
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+
+          log_path = Path(os.environ["GRADLE_LOG"])
+          excerpt = "".join(log_path.read_text(errors="replace").splitlines(keepends=True)[-60:])
+          excerpt = excerpt[-7000:]
+          escaped = excerpt.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+          print(f"::error title=Gradle failure details::{escaped}")
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+              summary.write("## Gradle build failure details\n\n```text\n")
+              summary.write(excerpt)
+              summary.write("\n```\n")
+          PY
 
       - name: Upload plugin JAR
         uses: actions/upload-artifact@v7
