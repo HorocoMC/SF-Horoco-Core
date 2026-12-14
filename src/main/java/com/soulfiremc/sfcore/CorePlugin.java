@@ -4,6 +4,7 @@ import com.soulfiremc.server.api.ExternalPlugin;
 import com.soulfiremc.server.api.PluginInfo;
 import com.soulfiremc.server.api.event.bot.BotConnectionInitEvent;
 import com.soulfiremc.server.api.event.bot.BotConnectionRemovedEvent;
+import com.soulfiremc.server.api.event.bot.BotDisconnectedEvent;
 import com.soulfiremc.server.api.event.bot.BotPostTickEvent;
 import com.soulfiremc.server.api.event.bot.ChatMessageReceiveEvent;
 import com.soulfiremc.sfcore.api.command.CommandManager;
@@ -23,7 +24,8 @@ import org.slf4j.LoggerFactory;
  *   <li>{@link BotConnectionInitEvent} → {@link BotContextManager#getOrCreate}（上下文创建）；</li>
  *   <li>{@link BotPostTickEvent} → {@link EventBus#dispatchTick}（Tick 广播）；</li>
  *   <li>{@link ChatMessageReceiveEvent} → {@link CommandManager#handleInput}（命令总线）；</li>
- *   <li>{@link BotConnectionRemovedEvent} → {@link BotContextManager#remove}（上下文清理）。</li>
+ *   <li>{@link BotDisconnectedEvent} 与 {@link BotConnectionRemovedEvent} →
+ *       {@link BotContextManager#remove}（断线清理与移除兜底）。</li>
  * </ul>
  *
  * <p>事件方法上的 {@code @EventHandler} 由 SoulFire 的 LambdaEvents 在插件加载时
@@ -75,7 +77,14 @@ public final class CorePlugin extends ExternalPlugin {
         if (event == null || event.connection() == null) {
             return;
         }
-        EventBus.getInstance().dispatchTick(event.connection());
+        var bot = event.connection();
+        // SoulFire 2.10.10 exposes isDisconnecting(), not a generic isConnected() method.
+        // Keep this boundary guard even though EventBus also checks it internally.
+        if (bot.isDisconnecting()) {
+            BotContextManager.getInstance().remove(bot);
+            return;
+        }
+        EventBus.getInstance().dispatchTick(bot);
     }
 
     /**
@@ -97,15 +106,25 @@ public final class CorePlugin extends ExternalPlugin {
     }
 
     /**
+     * SoulFire 通知 Bot 已与远端断开时立即清理上下文。
+     *
+     * <p>断线事件比连接从 InstanceManager 中移除更早发生，可及时释放 attachment 中
+     * 可能持有的实体/世界资源。随后收到的 {@link BotConnectionRemovedEvent} 会安全地重复确认清理。</p>
+     *
+     * @param event SoulFire Bot 断线事件
+     */
+    @EventHandler
+    public void onBotDisconnected(BotDisconnectedEvent event) {
+        BotContextManager.getInstance().onBotDisconnected(event);
+    }
+
+    /**
      * 假人连接被移除事件：清理该假人的上下文，防止内存泄漏。
      *
      * @param event 移除事件，携带被移除的假人连接
      */
     @EventHandler
     public void onBotRemoved(BotConnectionRemovedEvent event) {
-        if (event == null || event.connection() == null) {
-            return;
-        }
-        BotContextManager.getInstance().remove(event.connection());
+        BotContextManager.getInstance().onBotRemoved(event);
     }
 }
