@@ -115,7 +115,8 @@ dependencies {
     implementation(libs.fabric.loader)
 
     implementation(libs.soulfire.mod)
-    // SoulFire provides these at runtime, but its published POM does not list them
+    // SoulFire provides these at runtime, but its mod POM does not declare them
+    compileOnly(libs.adventure.api)
     compileOnly(libs.lambdaevents)
     compileOnly(libs.slf4j.api)
 
