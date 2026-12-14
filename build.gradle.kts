@@ -83,13 +83,13 @@ allprojects {
                 includeGroup("org.cloudburstmc.netty")
             }
         }
-        maven("https://repo.codemc.org/repository/maven-public/") {
+        maven("https://repo.codemc.io/repository/maven-public/") {
             name = "CodeMC Repository"
             content {
                 includeGroup("com.soulfiremc")
             }
         }
-        maven("https://repo.codemc.org/repository/maven-snapshots/") {
+        maven("https://repo.codemc.io/repository/maven-snapshots/") {
             name = "CodeMC Snapshot Repository"
             mavenContent { snapshotsOnly() }
             content {
