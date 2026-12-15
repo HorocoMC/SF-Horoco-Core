@@ -173,7 +173,7 @@ subprojects {
         useJUnitPlatform()
     }
 
-    tasks.named('remapJar') {
+    tasks.matching { it.name == 'remapJar' }.configureEach {
         archiveFileName = "${project.name}.jar"
     }
 }
