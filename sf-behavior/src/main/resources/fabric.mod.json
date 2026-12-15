@@ -18,9 +18,9 @@
     ]
   },
   "depends": {
-    "fabricloader": "*",
-    "minecraft": "*",
-    "soulfire": "*",
+    "fabricloader": ">=0.19.5",
+    "minecraft": "26.3",
+    "soulfire": ">=2.10.10",
     "sf-core": "*"
   }
 }

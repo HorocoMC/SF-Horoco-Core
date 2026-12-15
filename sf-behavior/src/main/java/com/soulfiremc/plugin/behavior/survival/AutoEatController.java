@@ -2,6 +2,10 @@ package com.soulfiremc.plugin.behavior.survival;
 
 import com.soulfiremc.plugin.behavior.state.BehaviorState;
 import com.soulfiremc.server.bot.BotConnection;
+import com.soulfiremc.sfcore.api.CoreAPI;
+import com.soulfiremc.sfcore.api.context.ActionPriority;
+import com.soulfiremc.sfcore.api.context.BotContext;
+import com.soulfiremc.sfcore.api.context.BotResourceLock;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.world.InteractionHand;
@@ -17,24 +21,42 @@ public final class AutoEatController {
     private static final int HOTBAR_SIZE = 9;
     private static final int HUNGER_THRESHOLD = 16;
     private static final float HEALTH_THRESHOLD = 12.0F;
+    private static final String OWNER_ID = "sf-behavior:auto-eat";
 
     private AutoEatController() {
     }
 
+    /** Compatibility overload for integrations that still pass the raw Bot connection. */
+    @Deprecated(forRemoval = false)
     public static void tick(BotConnection bot, BehaviorState state, LocalPlayer player) {
+        tick(CoreAPI.getBotContext(bot), state, player);
+    }
+
+    public static void tick(BotContext context, BehaviorState state, LocalPlayer player) {
+        if (context == null || context.isClosed() || state == null || player == null) {
+            return;
+        }
+        var bot = context.connection();
+        var lock = context.resourceLock();
         var minecraft = bot.minecraft();
         var options = minecraft == null ? null : minecraft.options;
         var useKey = options == null ? null : options.keyUse;
-        if (useKey == null) {
+        if (useKey == null || minecraft.gameMode == null) {
             if (state.isEatingNow()) {
-                stop(bot, state, player);
+                stop(context, state, player);
             }
             return;
         }
 
         if (state.isEatingNow()) {
+            if (!lock.tryAcquire(
+                BotResourceLock.ResourceType.MAIN_HAND_ACTION, OWNER_ID, ActionPriority.EAT_FOOD)) {
+                // A higher-priority action may have interrupted eating. Wait for its lease to end
+                // before restoring hotbar/inventory state that the other action could be using.
+                return;
+            }
             if (!state.autoEat() || !needsFood(player) || !player.isUsingItem()) {
-                stop(bot, state, player);
+                stop(context, state, player);
                 return;
             }
             var foodSlot = state.eatingFoodSlot();
@@ -47,13 +69,23 @@ public final class AutoEatController {
                 return;
             }
             // The current stack changed while it was being used. End the session and restore it.
-            stop(bot, state, player);
+            stop(context, state, player);
             return;
         }
 
-        if (!state.autoEat() || !needsFood(player) || player.isUsingItem() || useKey.isDown()
-            || player.hasContainerOpen() || !player.inventoryMenu.getCarried().isEmpty()
-            || minecraft.gameMode == null) {
+        if (!state.autoEat() || !needsFood(player)
+            || player.hasContainerOpen() || !player.inventoryMenu.getCarried().isEmpty()) {
+            lock.release(BotResourceLock.ResourceType.MAIN_HAND_ACTION, OWNER_ID);
+            return;
+        }
+
+        // A defensive shield yields to food when hunger requires it; the shared lock decides whether
+        // another critical action may still preempt eating.
+        AutoShieldController.stopBlocking(context, state, player);
+        if (player.isUsingItem() || useKey.isDown()
+            || !lock.tryAcquire(
+                BotResourceLock.ResourceType.MAIN_HAND_ACTION, OWNER_ID, ActionPriority.EAT_FOOD)) {
+            lock.release(BotResourceLock.ResourceType.MAIN_HAND_ACTION, OWNER_ID);
             return;
         }
 
@@ -61,6 +93,7 @@ public final class AutoEatController {
         var hungerAllowsNormalFood = player.getFoodData().getFoodLevel() <= HUNGER_THRESHOLD;
         var inventorySlot = findSafeFood(inventory, hungerAllowsNormalFood);
         if (inventorySlot < 0) {
+            lock.release(BotResourceLock.ResourceType.MAIN_HAND_ACTION, OWNER_ID);
             return;
         }
 
@@ -70,12 +103,10 @@ public final class AutoEatController {
         var foodWasSwapped = inventorySlot >= HOTBAR_SIZE;
         var wasUseKeyDown = useKey.isDown();
 
-        if (foodWasSwapped) {
-            if (minecraft.gameMode == null
-                || !InventoryClickHelper.swapWithHotbar(
-                    minecraft.gameMode, player, sourceMenuSlot, previousHotbarSlot)) {
-                return;
-            }
+        if (foodWasSwapped && !InventoryClickHelper.swapWithHotbar(
+            minecraft.gameMode, player, sourceMenuSlot, previousHotbarSlot)) {
+            lock.release(BotResourceLock.ResourceType.MAIN_HAND_ACTION, OWNER_ID);
+            return;
         }
 
         if (!state.beginEating(
@@ -84,10 +115,11 @@ public final class AutoEatController {
             sourceMenuSlot,
             foodWasSwapped,
             wasUseKeyDown)) {
-            if (foodWasSwapped && minecraft.gameMode != null) {
+            if (foodWasSwapped) {
                 InventoryClickHelper.swapWithHotbar(
                     minecraft.gameMode, player, sourceMenuSlot, previousHotbarSlot);
             }
+            lock.release(BotResourceLock.ResourceType.MAIN_HAND_ACTION, OWNER_ID);
             return;
         }
 
@@ -95,20 +127,31 @@ public final class AutoEatController {
         useKey.setDown(true);
         try {
             if (!(minecraft.gameMode.useItem(player, InteractionHand.MAIN_HAND) instanceof InteractionResult.Success)) {
-                stop(bot, state, player);
+                stop(context, state, player);
             }
         } catch (RuntimeException | Error failure) {
-            stop(bot, state, player);
+            stop(context, state, player);
             throw failure;
         }
     }
 
-    /** Stops using food and restores the prior hotbar selection and any swapped inventory item. */
+    /** Compatibility overload for integrations that still pass the raw Bot connection. */
+    @Deprecated(forRemoval = false)
     public static void stop(BotConnection bot, BehaviorState state, LocalPlayer player) {
-        if (!state.isEatingNow()) {
+        stop(CoreAPI.getBotContext(bot), state, player);
+    }
+
+    /** Stops using food and restores the prior hotbar selection and any swapped inventory item. */
+    public static void stop(BotContext context, BehaviorState state, LocalPlayer player) {
+        var lock = context == null ? null : context.resourceLock();
+        if (state == null || !state.isEatingNow()) {
+            if (lock != null) {
+                lock.release(BotResourceLock.ResourceType.MAIN_HAND_ACTION, OWNER_ID);
+            }
             return;
         }
 
+        var bot = context == null || context.isClosed() ? null : context.connection();
         var foodSlot = state.eatingFoodSlot();
         var sourceMenuSlot = state.eatingSourceMenuSlot();
         var foodWasSwapped = state.eatingFoodWasSwapped();
@@ -122,11 +165,15 @@ public final class AutoEatController {
         }
         if (player == null) {
             state.finishEating();
+            if (lock != null) {
+                lock.release(BotResourceLock.ResourceType.MAIN_HAND_ACTION, OWNER_ID);
+            }
             return;
         }
 
         var gameMode = minecraft == null ? null : minecraft.gameMode;
-        if (!wasUseKeyDown && gameMode != null && player.isUsingItem()) {
+        if (!wasUseKeyDown && gameMode != null && player.isUsingItem()
+            && player.getUsedItemHand() == InteractionHand.MAIN_HAND) {
             gameMode.releaseUsingItem(player);
         }
 
@@ -147,6 +194,9 @@ public final class AutoEatController {
             inventory.setSelectedSlot(restoreSlot);
         }
         state.finishEating();
+        if (lock != null) {
+            lock.release(BotResourceLock.ResourceType.MAIN_HAND_ACTION, OWNER_ID);
+        }
     }
 
     /** Food is detected with the modern FOOD/CONSUMABLE data components; unsafe items are excluded. */

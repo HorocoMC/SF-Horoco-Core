@@ -1,0 +1,6 @@
+// Shared Java 25, Minecraft 26.3, Fabric Loader, SoulFire, and Loom configuration lives in root build.gradle.
+dependencies {
+    // sf-elytra loads and runs independently of sf-behavior; only the shared core API is required.
+    compileOnly project(':sf-core')
+    testImplementation project(':sf-core')
+}

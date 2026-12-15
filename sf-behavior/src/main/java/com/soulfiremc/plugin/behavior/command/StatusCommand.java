@@ -33,8 +33,11 @@ public final class StatusCommand extends BehaviorCommand {
             + ", target=" + target
             + ", crit=" + onOff(state.autoCriticals())
             + ", totem=" + onOff(state.autoTotem())
+            + ", totemLowHp=" + state.lowHpTotemThreshold()
+            + ", shieldReturnHp=" + state.shieldReturnHealthThreshold()
             + ", eat=" + onOff(state.autoEat())
             + ", eating=" + onOff(state.isEatingNow())
+            + ", shieldBlocking=" + onOff(state.isShieldBlocking())
             + ", health=" + player.getHealth()
             + ", food=" + player.getFoodData().getFoodLevel());
     }

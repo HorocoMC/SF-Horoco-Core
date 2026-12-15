@@ -124,7 +124,9 @@ subprojects {
 
     description = project.name == 'sf-core'
         ? 'SoulFire core infrastructure plugin.'
-        : 'Per-Bot behavior, movement, combat, and survival automation plugin.'
+        : project.name == 'sf-elytra'
+            ? 'Independent per-Bot Elytra flight navigation and emergency rescue plugin.'
+            : 'Per-Bot behavior, movement, combat, and survival automation plugin.'
 
     java {
         toolchain {

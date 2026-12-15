@@ -100,6 +100,8 @@ public final class EventBus {
             return;
         }
 
+        context.resourceLock().advanceTick();
+
         for (var registration : listeners) {
             if (!CoreRuntime.isEnabled()) {
                 return;

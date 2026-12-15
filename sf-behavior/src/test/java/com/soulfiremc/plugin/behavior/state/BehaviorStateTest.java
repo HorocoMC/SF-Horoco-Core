@@ -15,23 +15,67 @@ class BehaviorStateTest {
         assertFalse(state.autoCriticals());
         assertTrue(state.autoTotem());
         assertTrue(state.autoEat());
+        assertEquals(10.0F, state.lowHpTotemThreshold());
+        assertEquals(14.0F, state.shieldReturnHealthThreshold());
         assertFalse(state.isEatingNow());
+        assertFalse(state.isShieldBlocking());
         assertEquals(-1, state.previousHotbarSlot());
-        assertEquals(0, state.totemSwapCooldown());
+        assertEquals(0, state.offhandSwapCooldown());
     }
 
     @Test
     void totemSwapCooldownTicksDownAndCanBeReset() {
         var state = new BehaviorState();
-        state.setTotemSwapCooldown(4);
+        state.setOffhandSwapCooldown(4);
 
-        state.tickTotemSwapCooldown();
-        assertEquals(3, state.totemSwapCooldown());
-        state.tickTotemSwapCooldown();
-        assertEquals(2, state.totemSwapCooldown());
-        state.setTotemSwapCooldown(1);
-        state.tickTotemSwapCooldown();
-        assertEquals(0, state.totemSwapCooldown());
+        state.tickOffhandSwapCooldown();
+        assertEquals(3, state.offhandSwapCooldown());
+        state.tickOffhandSwapCooldown();
+        assertEquals(2, state.offhandSwapCooldown());
+        state.setOffhandSwapCooldown(1);
+        state.tickOffhandSwapCooldown();
+        assertEquals(0, state.offhandSwapCooldown());
+    }
+
+    @Test
+    void shieldHealthThresholdsValidateRecoveryHysteresis() {
+        var state = new BehaviorState();
+
+        state.setLowHpTotemThreshold(8.0F);
+        state.setShieldReturnHealthThreshold(16.0F);
+        assertEquals(8.0F, state.lowHpTotemThreshold());
+        assertEquals(16.0F, state.shieldReturnHealthThreshold());
+
+        org.junit.jupiter.api.Assertions.assertThrows(
+            IllegalArgumentException.class, () -> state.setShieldReturnHealthThreshold(8.0F));
+        org.junit.jupiter.api.Assertions.assertThrows(
+            IllegalArgumentException.class, () -> state.setLowHpTotemThreshold(17.0F));
+    }
+
+    @Test
+    void shieldReleaseWindowOpensOnlyForOneCombatTick() {
+        var state = new BehaviorState();
+        state.setShieldReleaseTicks(1);
+
+        assertTrue(state.consumeShieldReleaseTick());
+        state.setShieldAttackWindowOpen(true);
+        assertTrue(state.consumeShieldAttackWindow());
+        assertFalse(state.consumeShieldAttackWindow());
+        assertFalse(state.consumeShieldReleaseTick());
+    }
+
+    @Test
+    void stuckRecoveryAlternatesSidestepAndHazardWarningsAreEdgeTriggered() {
+        var state = new BehaviorState();
+        assertEquals(0, state.updateMovementProgress(0.0D, 0.0D, true));
+        for (var tick = 0; tick < 19; tick++) {
+            assertEquals(0, state.updateMovementProgress(0.0D, 0.0D, true));
+        }
+        assertEquals(-1, state.updateMovementProgress(0.0D, 0.0D, true));
+        assertTrue(state.markMovementHazard(true));
+        assertFalse(state.markMovementHazard(true));
+        assertFalse(state.markMovementHazard(false));
+        assertTrue(state.markMovementHazard(true));
     }
 
     @Test
