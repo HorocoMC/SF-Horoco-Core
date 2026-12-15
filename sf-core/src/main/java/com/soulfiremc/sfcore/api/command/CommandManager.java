@@ -143,10 +143,7 @@ public final class CommandManager {
                         case ISubCommand legacy -> legacy.execute(tickContext, invocation.rawArguments());
                     }
                 } catch (Throwable failure) {
-                    if (failure instanceof VirtualMachineError fatal) {
-                        throw fatal;
-                    }
-                    if (failure instanceof ThreadDeath fatal) {
+                    if (failure instanceof Error fatal) {
                         throw fatal;
                     }
                     LOGGER.error("sf-core subcommand '{}{}' failed for bot {} from {}",
@@ -154,10 +151,7 @@ public final class CommandManager {
                 }
             });
         } catch (Throwable failure) {
-            if (failure instanceof VirtualMachineError fatal) {
-                throw fatal;
-            }
-            if (failure instanceof ThreadDeath fatal) {
+            if (failure instanceof Error fatal) {
                 throw fatal;
             }
             LOGGER.error("sf-core subcommand '{}{}' failed for bot {} from {}",

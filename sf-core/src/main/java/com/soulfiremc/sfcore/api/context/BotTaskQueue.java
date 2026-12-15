@@ -67,10 +67,7 @@ public final class BotTaskQueue {
                         task.accept(context);
                     }
                 } catch (Throwable failure) {
-                    if (failure instanceof VirtualMachineError fatal) {
-                        throw fatal;
-                    }
-                    if (failure instanceof ThreadDeath fatal) {
+                    if (failure instanceof Error fatal) {
                         throw fatal;
                     }
                     LOGGER.error("Queued Bot task failed for bot {}", context.getBotName(), failure);
