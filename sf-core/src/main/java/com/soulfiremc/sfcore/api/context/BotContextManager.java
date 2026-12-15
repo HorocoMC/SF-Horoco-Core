@@ -123,6 +123,24 @@ public final class BotContextManager {
     }
 
     /**
+     * Checks whether an active Bot with this account name is managed by sf-core.
+     *
+     * <p>This allocation-light read-only query lets companion plugins protect all managed Bots
+     * without copying {@link #allContexts()} on a combat tick.</p>
+     */
+    public boolean isBotNameOnline(String accountName) {
+        if (accountName == null || accountName.isBlank()) {
+            return false;
+        }
+        for (var context : contexts.values()) {
+            if (!context.isClosed() && context.botName().equalsIgnoreCase(accountName)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
      * Removes contexts whose Bot is disconnecting or whose context has already been closed.
      * The ConcurrentHashMap traversal is weakly consistent and does not block bot ticks.
      *

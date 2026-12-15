@@ -1,0 +1,4 @@
+dependencies {
+    // Compile against the core's named (unremapped) API without bundling sf-core into this plugin JAR.
+    compileOnly project(path: ':sf-core', configuration: 'namedElements')
+}

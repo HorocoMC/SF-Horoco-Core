@@ -62,6 +62,8 @@ jobs:
         run: |
           set -o pipefail
           ./gradlew --no-daemon clean build --stacktrace --console=plain 2>&1 | tee "$RUNNER_TEMP/gradle-build.log"
+          test -f sf-core/build/libs/sf-core.jar
+          test -f sf-behavior/build/libs/sf-behavior.jar
 
       - name: Report Gradle failure details
         if: failure() && (steps.upstream.outcome == 'failure' || steps.build.outcome == 'failure')
@@ -97,10 +99,12 @@ jobs:
               summary.write("\n```\n")
           PY
 
-      - name: Upload plugin JAR
+      - name: Upload independent plugin JARs
         uses: actions/upload-artifact@v7
         with:
-          name: sf-core-${{ github.sha }}
-          path: build/libs/*.jar
+          name: sf-plugins-${{ github.sha }}
+          path: |
+            sf-core/build/libs/sf-core.jar
+            sf-behavior/build/libs/sf-behavior.jar
           if-no-files-found: error
           retention-days: 14

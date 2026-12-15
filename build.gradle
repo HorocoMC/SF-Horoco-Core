@@ -1,0 +1,175 @@
+plugins {
+    id 'base'
+    id 'net.fabricmc.fabric-loom' version '1.19.7' apply false
+}
+
+ext {
+    // SoulFire 2.10.10 itself is compiled against the Minecraft 26.3 client API.
+    // The Bot protocol can independently target Minecraft 1.21.11.
+    minecraftVersion = findProperty('minecraft_version') ?: '26.3'
+    botProtocolVersion = findProperty('bot_protocol_version') ?: '1.21.11'
+    fabricLoaderVersion = findProperty('fabric_loader_version') ?: '0.19.5'
+    soulFireVersion = findProperty('soulfire_version') ?: '2.10.10'
+}
+
+allprojects {
+    group = 'com.soulfiremc'
+    version = '1.0.0-SNAPSHOT'
+
+    repositories {
+        mavenLocal()
+        maven('https://repo.viaversion.com') {
+            name = 'ViaVersion Repository'
+            content {
+                includeGroup 'com.viaversion'
+                includeGroup 'com.viaversion.mcstructs'
+                includeGroup 'net.raphimc'
+            }
+        }
+        maven('https://jitpack.io') {
+            name = 'Jitpack Repository'
+            content {
+                includeGroupByRegex 'com\\.github\\..*'
+            }
+        }
+        maven('https://libraries.minecraft.net') {
+            name = 'Minecraft Repository'
+            content {
+                includeGroup 'net.minecraft'
+                includeGroup 'com.mojang'
+            }
+        }
+        maven('https://nexus.lucko.me/repository/hosted/') {
+            name = 'Lucko Nexus'
+            content {
+                includeGroup 'me.lucko'
+                includeModule 'net.kyori', 'adventure-text-feature-pagination'
+            }
+        }
+        maven('https://maven.parchmentmc.org') {
+            name = 'ParchmentMC'
+            content {
+                includeGroup 'org.parchmentmc.data'
+            }
+        }
+        maven('https://maven.fabricmc.net') {
+            name = 'FabricMC'
+            content {
+                includeGroup 'net.fabricmc'
+            }
+        }
+        ivy('https://github.com/3arthqu4ke') {
+            patternLayout {
+                artifact '/[organisation]/releases/download/[revision]/[artifact]-[revision](-[classifier])(.[ext])'
+            }
+            metadataSources {
+                artifact()
+            }
+            content {
+                includeGroup 'headlessmc'
+            }
+        }
+        maven('https://central.sonatype.com/repository/maven-snapshots/') {
+            name = 'Sonatype Snapshot Repository'
+            mavenContent {
+                snapshotsOnly()
+            }
+        }
+        maven('https://maven.lenni0451.net/everything') {
+            name = 'Lenni0451 Repository'
+            content {
+                includeGroup 'net.raphimc'
+            }
+        }
+        maven('https://repo.opencollab.dev/maven-snapshots') {
+            name = 'OpenCollab Snapshot Repository'
+            content {
+                includeGroup 'org.cloudburstmc.netty'
+            }
+        }
+        maven('https://repo.codemc.io/repository/maven-public/') {
+            name = 'CodeMC Repository'
+            content {
+                includeGroup 'com.soulfiremc'
+            }
+        }
+        maven('https://repo.codemc.io/repository/maven-snapshots/') {
+            name = 'CodeMC Snapshot Repository'
+            mavenContent {
+                snapshotsOnly()
+            }
+            content {
+                includeGroup 'com.soulfiremc'
+            }
+        }
+        mavenCentral()
+    }
+}
+
+subprojects {
+    apply plugin: 'java-library'
+    apply plugin: 'net.fabricmc.fabric-loom'
+
+    description = project.name == 'sf-core'
+        ? 'SoulFire core infrastructure plugin.'
+        : 'Per-Bot behavior, movement, combat, and survival automation plugin.'
+
+    java {
+        toolchain {
+            languageVersion = JavaLanguageVersion.of(25)
+        }
+    }
+
+    loom {
+        runs {
+            removeIf { true }
+        }
+    }
+
+    dependencies {
+        // Keep the MC API aligned with the pinned SoulFire runtime. See gradle.properties and README.
+        minecraft "com.mojang:minecraft:${rootProject.ext.minecraftVersion}"
+        implementation "net.fabricmc:fabric-loader:${rootProject.ext.fabricLoaderVersion}"
+        implementation "com.soulfiremc:mod:${rootProject.ext.soulFireVersion}"
+
+        // Supplied by SoulFire at runtime; the published mod POM does not declare these compile APIs.
+        compileOnly 'net.kyori:adventure-api:5.2.0'
+        compileOnly 'net.lenni0451:LambdaEvents:2.4.2'
+        compileOnly 'org.slf4j:slf4j-api:2.0.20'
+
+        testImplementation 'org.junit.jupiter:junit-jupiter:5.11.4'
+        testRuntimeOnly 'org.junit.platform:junit-platform-launcher:1.11.4'
+    }
+
+    tasks.withType(JavaCompile).configureEach {
+        options.encoding = 'UTF-8'
+        options.compilerArgs.addAll(['-parameters', '-Xlint:deprecation', '-Xlint:unchecked'])
+    }
+
+    tasks.named('processResources') {
+        inputs.property('version', project.version.toString())
+        inputs.property('description', project.description ?: '')
+        filesMatching('fabric.mod.json') {
+            expand(
+                version: project.version.toString(),
+                description: project.description ?: ''
+            )
+        }
+    }
+
+    tasks.withType(Test).configureEach {
+        useJUnitPlatform()
+    }
+
+    tasks.named('remapJar') {
+        archiveFileName = "${project.name}.jar"
+    }
+}
+
+// Make the root lifecycle tasks aggregate every independent plugin module.
+tasks.named('build') {
+    dependsOn subprojects.collect { it.tasks.named('build') }
+}
+tasks.named('clean') {
+    dependsOn subprojects.collect { it.tasks.named('clean') }
+}
