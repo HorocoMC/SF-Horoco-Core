@@ -25,6 +25,9 @@ jobs:
     steps:
       - name: Check out source
         uses: actions/checkout@v7
+        with:
+          # The whitespace check compares HEAD with its parent, so PR merge commits need history.
+          fetch-depth: 0
 
       - name: Set up Java 25
         uses: actions/setup-java@v6
