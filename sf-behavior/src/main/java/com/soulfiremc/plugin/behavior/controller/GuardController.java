@@ -70,7 +70,7 @@ public final class GuardController {
 
         state.setGuardThreatEntityId(-1);
         var followDistanceSquared = player.distanceToSqr(protectedPlayer);
-        MovementHelper.faceTowardEntity(context, player, protectedPlayer, state.rotationScratch());
+        MovementHelper.faceTowardEntity(context, state, player, protectedPlayer, state.rotationScratch());
         if (followDistanceSquared <= FOLLOW_STOP_DISTANCE * FOLLOW_STOP_DISTANCE) {
             MovementHelper.clearInput(context, state);
             return;

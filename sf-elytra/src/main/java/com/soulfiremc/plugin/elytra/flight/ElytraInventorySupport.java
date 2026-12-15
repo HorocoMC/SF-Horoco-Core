@@ -1,78 +1,89 @@
 package com.soulfiremc.plugin.elytra.flight;
 
-import net.minecraft.client.multiplayer.MultiPlayerGameMode;
-import net.minecraft.client.player.LocalPlayer;
-import net.minecraft.world.inventory.ContainerInput;
+import com.soulfiremc.sfcore.api.context.ActionPriority;
+import com.soulfiremc.sfcore.api.context.BotContext;
+import com.soulfiremc.sfcore.api.context.BotResourceLock;
+import com.soulfiremc.sfcore.api.context.PlayerInventoryTransaction;
+import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 
-/** Paced player-inventory operations using the host's MC 26.3 handleContainerInput API. */
+import java.util.function.Consumer;
+import java.util.function.Predicate;
+
+/** Elytra inventory queue adapters; every click is paced by the shared BotContext limiter. */
 final class ElytraInventorySupport {
     private ElytraInventorySupport() {
     }
 
-    static boolean exchangeMenuSlots(
-        MultiPlayerGameMode gameMode,
-        LocalPlayer player,
+    static boolean exchangeStacks(
+        BotContext context,
         int sourceMenuSlot,
         int destinationMenuSlot,
-        ItemStack expectedDestination
+        ItemStack expectedSource,
+        ItemStack expectedDestination,
+        String ownerId,
+        ActionPriority priority,
+        BotResourceLock.ResourceType resource,
+        Consumer<Boolean> completion,
+        Predicate<BotContext> precondition,
+        Runnable beforeInventoryOpen
     ) {
-        if (gameMode == null || player == null || expectedDestination == null
-            || sourceMenuSlot < 0 || sourceMenuSlot > 44
-            || destinationMenuSlot < 0 || destinationMenuSlot > 45
-            || sourceMenuSlot == destinationMenuSlot || !canOpenPlayerInventory(player)) {
+        if (context == null || context.isClosed()) {
             return false;
         }
-
-        player.sendOpenInventory();
-        try {
-            click(gameMode, player, sourceMenuSlot);
-            click(gameMode, player, destinationMenuSlot);
-            if (!player.inventoryMenu.getCarried().isEmpty()) {
-                click(gameMode, player, sourceMenuSlot);
-            }
-            return player.inventoryMenu.getCarried().isEmpty()
-                && ItemStack.matches(player.inventoryMenu.getSlot(destinationMenuSlot).getItem(), expectedDestination);
-        } finally {
-            player.closeContainer();
+        var transaction = PlayerInventoryTransaction.exchangeStack(
+            sourceMenuSlot,
+            destinationMenuSlot,
+            expectedSource,
+            expectedDestination,
+            ownerId,
+            priority,
+            resource);
+        if (completion != null) {
+            transaction.onComplete(completion);
         }
+        if (precondition != null) {
+            transaction.onlyIf(precondition);
+        }
+        if (beforeInventoryOpen != null) {
+            transaction.beforeInventoryOpen(beforeInventoryOpen);
+        }
+        return context.inventoryLimiter().enqueue(transaction);
     }
 
     static boolean swapWithHotbar(
-        MultiPlayerGameMode gameMode,
-        LocalPlayer player,
+        BotContext context,
         int sourceMenuSlot,
-        int hotbarIndex
+        int hotbarIndex,
+        Item expectedSourceItem,
+        ItemStack expectedSourceStack,
+        Item expectedHotbarItem,
+        String ownerId,
+        ActionPriority priority,
+        Consumer<Boolean> completion,
+        Predicate<BotContext> precondition,
+        Runnable beforeInventoryOpen
     ) {
-        if (gameMode == null || player == null || sourceMenuSlot < 0 || sourceMenuSlot > 44
-            || hotbarIndex < 0 || hotbarIndex > 8 || !canOpenPlayerInventory(player)) {
+        if (context == null || context.isClosed()) {
             return false;
         }
-
-        player.sendOpenInventory();
-        try {
-            gameMode.handleContainerInput(
-                player.inventoryMenu.containerId,
-                sourceMenuSlot,
-                hotbarIndex,
-                ContainerInput.SWAP,
-                player);
-            return true;
-        } finally {
-            player.closeContainer();
+        var transaction = PlayerInventoryTransaction.swapWithHotbar(
+            sourceMenuSlot,
+            hotbarIndex,
+            expectedSourceItem,
+            expectedSourceStack,
+            expectedHotbarItem,
+            ownerId,
+            priority);
+        if (completion != null) {
+            transaction.onComplete(completion);
         }
-    }
-
-    private static void click(MultiPlayerGameMode gameMode, LocalPlayer player, int slot) {
-        gameMode.handleContainerInput(
-            player.inventoryMenu.containerId,
-            slot,
-            0,
-            ContainerInput.PICKUP,
-            player);
-    }
-
-    private static boolean canOpenPlayerInventory(LocalPlayer player) {
-        return !player.hasContainerOpen() && player.inventoryMenu.getCarried().isEmpty();
+        if (precondition != null) {
+            transaction.onlyIf(precondition);
+        }
+        if (beforeInventoryOpen != null) {
+            transaction.beforeInventoryOpen(beforeInventoryOpen);
+        }
+        return context.inventoryLimiter().enqueue(transaction);
     }
 }

@@ -84,13 +84,20 @@ public final class EventBus {
         }
 
         var listeners = listenerSnapshot;
-        if (listeners.length == 0 || !isBotReady(bot)) {
+        if (!isBotReady(bot)) {
             return;
         }
 
         final BotContext context;
         try {
-            context = contextManager.getOrCreate(bot);
+            if (listeners.length == 0) {
+                context = contextManager.get(bot).orElse(null);
+                if (context == null) {
+                    return;
+                }
+            } else {
+                context = contextManager.getOrCreate(bot);
+            }
         } catch (IllegalStateException unavailable) {
             if (bot.isDisconnecting()) {
                 contextManager.remove(bot);
@@ -101,6 +108,9 @@ public final class EventBus {
         }
 
         context.resourceLock().advanceTick();
+        context.inventoryLimiter().advanceTick();
+        context.taskQueue().drain(context);
+        context.inventoryLimiter().tick(context);
 
         for (var registration : listeners) {
             if (!CoreRuntime.isEnabled()) {

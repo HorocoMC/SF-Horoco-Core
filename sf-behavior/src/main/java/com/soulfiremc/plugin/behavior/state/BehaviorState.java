@@ -30,6 +30,9 @@ public final class BehaviorState implements DisposableAttachment {
     private volatile float lowHpTotemThreshold = 10.0F;
     private volatile float shieldReturnHealthThreshold = 14.0F;
     private volatile boolean isEatingNow;
+    private volatile boolean eatingSwapPending;
+    private volatile boolean eatingRestorePending;
+    private volatile boolean offhandSwapPending;
     private volatile boolean shieldBlocking;
     private volatile boolean previousShieldUseKeyDown;
     private volatile int shieldReleaseTicks;
@@ -37,6 +40,13 @@ public final class BehaviorState implements DisposableAttachment {
     private volatile int combatStrafeTick;
     private volatile int movementAttemptTicks;
     private volatile int sidestepTicks;
+    private volatile int stuckRecoveryAttempts;
+    private volatile boolean stuckJumpRequested;
+    private volatile int targetVelocityEntityId = Integer.MIN_VALUE;
+    private volatile boolean hasSmoothedTargetVelocity;
+    private volatile double smoothedTargetVelocityX;
+    private volatile double smoothedTargetVelocityY;
+    private volatile double smoothedTargetVelocityZ;
     private volatile double movementSnapshotX;
     private volatile double movementSnapshotZ;
     private volatile boolean hasMovementSnapshot;
@@ -114,6 +124,54 @@ public final class BehaviorState implements DisposableAttachment {
         return isEatingNow;
     }
 
+    public boolean isEatingSwapPending() {
+        return eatingSwapPending;
+    }
+
+    public boolean isEatingRestorePending() {
+        return eatingRestorePending;
+    }
+
+    public boolean isOffhandSwapPending() {
+        return offhandSwapPending;
+    }
+
+    public synchronized boolean markEatingSwapPending() {
+        if (disposed || isEatingNow || eatingSwapPending || eatingRestorePending) {
+            return false;
+        }
+        eatingSwapPending = true;
+        return true;
+    }
+
+    public synchronized void setEatingSwapPending(boolean pending) {
+        eatingSwapPending = !disposed && pending;
+    }
+
+    public synchronized boolean markEatingRestorePending() {
+        if (disposed || !isEatingNow || eatingRestorePending) {
+            return false;
+        }
+        eatingRestorePending = true;
+        return true;
+    }
+
+    public synchronized void setEatingRestorePending(boolean pending) {
+        eatingRestorePending = !disposed && pending;
+    }
+
+    public synchronized boolean markOffhandSwapPending() {
+        if (disposed || offhandSwapPending) {
+            return false;
+        }
+        offhandSwapPending = true;
+        return true;
+    }
+
+    public synchronized void setOffhandSwapPending(boolean pending) {
+        offhandSwapPending = !disposed && pending;
+    }
+
     public boolean isShieldBlocking() {
         return shieldBlocking;
     }
@@ -136,6 +194,10 @@ public final class BehaviorState implements DisposableAttachment {
 
     public int sidestepTicks() {
         return sidestepTicks;
+    }
+
+    public int stuckRecoveryAttempts() {
+        return stuckRecoveryAttempts;
     }
 
     public boolean sidestepLeft() {
@@ -193,6 +255,7 @@ public final class BehaviorState implements DisposableAttachment {
     public synchronized void startFollow(String playerName, double stopDistance) {
         ensureActive();
         targetName = requireName(playerName);
+        resetTargetVelocityPrediction();
         followStopDistance = stopDistance;
         targetLostTicks = 0;
         guardThreatEntityId = -1;
@@ -203,6 +266,7 @@ public final class BehaviorState implements DisposableAttachment {
     public synchronized void startGoto(double x, double y, double z) {
         ensureActive();
         targetName = null;
+        resetTargetVelocityPrediction();
         gotoX = x;
         gotoY = y;
         gotoZ = z;
@@ -215,6 +279,7 @@ public final class BehaviorState implements DisposableAttachment {
     public synchronized void startAttack(String playerName) {
         ensureActive();
         targetName = requireName(playerName);
+        resetTargetVelocityPrediction();
         targetLostTicks = 0;
         guardThreatEntityId = -1;
         mode = BehaviorMode.ATTACK;
@@ -224,6 +289,7 @@ public final class BehaviorState implements DisposableAttachment {
     public synchronized void startGuard(String playerName, double radius) {
         ensureActive();
         targetName = requireName(playerName);
+        resetTargetVelocityPrediction();
         guardRadius = radius;
         targetLostTicks = 0;
         guardThreatEntityId = -1;
@@ -238,6 +304,7 @@ public final class BehaviorState implements DisposableAttachment {
         }
         mode = BehaviorMode.IDLE;
         targetName = null;
+        resetTargetVelocityPrediction();
         targetLostTicks = 0;
         guardThreatEntityId = -1;
         needsInputReset = true;
@@ -344,6 +411,51 @@ public final class BehaviorState implements DisposableAttachment {
         return 0;
     }
 
+    /** Smooths and bounds one target's velocity for short-horizon lead prediction. */
+    public synchronized void updateSmoothedTargetVelocity(
+        int entityId,
+        double velocityX,
+        double velocityY,
+        double velocityZ
+    ) {
+        var boundedX = finiteOrZero(velocityX);
+        var boundedY = Math.max(-0.6D, Math.min(0.6D, finiteOrZero(velocityY)));
+        var boundedZ = finiteOrZero(velocityZ);
+        var horizontalSpeedSquared = boundedX * boundedX + boundedZ * boundedZ;
+        var maxHorizontalSpeed = 0.8D;
+        if (horizontalSpeedSquared > maxHorizontalSpeed * maxHorizontalSpeed) {
+            var scale = maxHorizontalSpeed / Math.sqrt(horizontalSpeedSquared);
+            boundedX *= scale;
+            boundedZ *= scale;
+        }
+
+        if (!hasSmoothedTargetVelocity || targetVelocityEntityId != entityId) {
+            smoothedTargetVelocityX = boundedX;
+            smoothedTargetVelocityY = boundedY;
+            smoothedTargetVelocityZ = boundedZ;
+            targetVelocityEntityId = entityId;
+            hasSmoothedTargetVelocity = true;
+            return;
+        }
+
+        var smoothing = 0.35D;
+        smoothedTargetVelocityX += (boundedX - smoothedTargetVelocityX) * smoothing;
+        smoothedTargetVelocityY += (boundedY - smoothedTargetVelocityY) * smoothing;
+        smoothedTargetVelocityZ += (boundedZ - smoothedTargetVelocityZ) * smoothing;
+    }
+
+    public double smoothedTargetVelocityX() {
+        return smoothedTargetVelocityX;
+    }
+
+    public double smoothedTargetVelocityY() {
+        return smoothedTargetVelocityY;
+    }
+
+    public double smoothedTargetVelocityZ() {
+        return smoothedTargetVelocityZ;
+    }
+
     /**
      * Tracks a twenty-tick window of attempted movement. Returns -1/1 for a sidestep when stuck,
      * and zero for ordinary movement. The first window that moves less than 0.15 blocks starts a
@@ -353,6 +465,8 @@ public final class BehaviorState implements DisposableAttachment {
         if (!attemptingMovement || disposed) {
             movementAttemptTicks = 0;
             sidestepTicks = 0;
+            stuckRecoveryAttempts = 0;
+            stuckJumpRequested = false;
             hasMovementSnapshot = false;
             return 0;
         }
@@ -374,6 +488,8 @@ public final class BehaviorState implements DisposableAttachment {
             movementSnapshotX = x;
             movementSnapshotZ = z;
             movementAttemptTicks = 0;
+            stuckRecoveryAttempts = 0;
+            stuckJumpRequested = false;
             return 0;
         }
 
@@ -387,7 +503,22 @@ public final class BehaviorState implements DisposableAttachment {
         movementSnapshotZ = z;
         sidestepLeft = !sidestepLeft;
         sidestepTicks = 19;
+        if (stuckRecoveryAttempts < Integer.MAX_VALUE) {
+            stuckRecoveryAttempts++;
+        }
+        if ((stuckRecoveryAttempts & 1) == 0) {
+            stuckJumpRequested = true;
+        }
         return sidestepLeft ? -1 : 1;
+    }
+
+    /** Consumes the jump request raised after repeated failed lateral recovery attempts. */
+    public synchronized boolean consumeStuckJumpRequest() {
+        if (!stuckJumpRequested) {
+            return false;
+        }
+        stuckJumpRequested = false;
+        return true;
     }
 
     /** Returns true only the first tick a hazard is observed; clears when safe again. */
@@ -416,7 +547,7 @@ public final class BehaviorState implements DisposableAttachment {
         boolean foodWasSwapped,
         boolean wasUseKeyDown
     ) {
-        if (disposed || isEatingNow || previousSlot < 0 || previousSlot > 8 || foodSlot < 0 || foodSlot > 8) {
+        if (disposed || isEatingNow || eatingSwapPending || previousSlot < 0 || previousSlot > 8 || foodSlot < 0 || foodSlot > 8) {
             return false;
         }
         previousHotbarSlot = previousSlot;
@@ -487,8 +618,16 @@ public final class BehaviorState implements DisposableAttachment {
         shieldReleaseTicks = 0;
         shieldAttackWindowOpen = false;
         offhandSwapCooldown = 0;
+        offhandSwapPending = false;
         movementAttemptTicks = 0;
         sidestepTicks = 0;
+        stuckRecoveryAttempts = 0;
+        stuckJumpRequested = false;
+        targetVelocityEntityId = Integer.MIN_VALUE;
+        hasSmoothedTargetVelocity = false;
+        smoothedTargetVelocityX = 0.0D;
+        smoothedTargetVelocityY = 0.0D;
+        smoothedTargetVelocityZ = 0.0D;
         hasMovementSnapshot = false;
         hazardWarningActive = false;
         needsInputReset = false;
@@ -496,6 +635,8 @@ public final class BehaviorState implements DisposableAttachment {
 
     private void clearEatingSession() {
         isEatingNow = false;
+        eatingSwapPending = false;
+        eatingRestorePending = false;
         previousHotbarSlot = -1;
         eatingFoodSlot = -1;
         eatingSourceMenuSlot = -1;
@@ -507,6 +648,18 @@ public final class BehaviorState implements DisposableAttachment {
         if (disposed) {
             throw new IllegalStateException("BehaviorState has been disposed");
         }
+    }
+
+    private void resetTargetVelocityPrediction() {
+        targetVelocityEntityId = Integer.MIN_VALUE;
+        hasSmoothedTargetVelocity = false;
+        smoothedTargetVelocityX = 0.0D;
+        smoothedTargetVelocityY = 0.0D;
+        smoothedTargetVelocityZ = 0.0D;
+    }
+
+    private static double finiteOrZero(double value) {
+        return Double.isFinite(value) ? value : 0.0D;
     }
 
     private static String requireName(String name) {

@@ -6,6 +6,7 @@ import com.soulfiremc.sfcore.api.context.BotContext;
 import com.soulfiremc.sfcore.api.context.BotResourceLock;
 import com.soulfiremc.sfcore.api.math.EntityFinder;
 import com.soulfiremc.sfcore.api.math.LookAtCalculator;
+import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.multiplayer.MultiPlayerGameMode;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.network.protocol.game.ServerboundPlayerCommandPacket;
@@ -16,6 +17,9 @@ import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.level.ClipContext;
+import net.minecraft.world.phys.HitResult;
+import net.minecraft.world.phys.Vec3;
 
 /** Per-Bot Elytra equipment, takeoff, steering, rocket, restoration, and emergency rescue logic. */
 public final class ElytraController {
@@ -27,6 +31,11 @@ public final class ElytraController {
     private static final int MAX_TARGET_LOST_TICKS = 200;
     private static final int TAKEOFF_RETRY_TICKS = 8;
     private static final double ARRIVAL_EPSILON_SQUARED = 1.0D;
+    private static final double LANDING_FLARE_DISTANCE_SQUARED = 15.0D * 15.0D;
+    private static final double LANDING_FINAL_DISTANCE_SQUARED = 16.0D;
+    private static final double FORWARD_RAYCAST_DISTANCE = 8.0D;
+    private static final double OBSTACLE_DETECTION_DISTANCE_SQUARED = 49.0D;
+    private static final double OBSTACLE_ESCAPE_DISTANCE = 6.0D;
     private static final double MIN_ROCKET_DISTANCE_SQUARED = 32.0D * 32.0D;
     private static final double ROCKET_SPEED_TRIGGER_SQUARED = 49.0D;
 
@@ -58,9 +67,9 @@ public final class ElytraController {
             return;
         }
 
-        final double targetX;
-        final double targetY;
-        final double targetZ;
+        double targetX;
+        double targetY;
+        double targetZ;
         if (state.mode() == ElytraState.FlightMode.FOLLOW) {
             Player target = EntityFinder.findOnlinePlayerOrNull(player, state.targetName());
             if (target == null || target == player) {
@@ -85,8 +94,25 @@ public final class ElytraController {
         var dy = targetY - player.getY();
         var dz = targetZ - player.getZ();
         var distanceSquared = dx * dx + dy * dy + dz * dz;
+        var horizontalDistanceSquared = dx * dx + dz * dz;
         var stopDistance = state.stopDistance();
-        if (distanceSquared <= Math.max(ARRIVAL_EPSILON_SQUARED, stopDistance * stopDistance)) {
+        var landingApproach = state.mode() == ElytraState.FlightMode.TO
+            && (state.landingFlareActive() || distanceSquared <= LANDING_FLARE_DISTANCE_SQUARED);
+        if (landingApproach && state.beginLandingFlare()) {
+            context.connection().sendChatMessage(
+                "[sf-elytra] Landing flare started within 15 blocks; rockets are disabled.");
+        }
+        if (landingApproach && player.onGround()
+            && horizontalDistanceSquared <= Math.max(LANDING_FINAL_DISTANCE_SQUARED, stopDistance * stopDistance)) {
+            state.requestStop();
+            clearOwnedFlightControls(context);
+            context.connection().sendChatMessage(
+                "[sf-elytra] Landed near destination; restoring chest equipment.");
+            restoreElytraIfPending(context, state, player, ActionPriority.ELYTRA_FLIGHT, FLIGHT_OWNER);
+            return;
+        }
+        if (!landingApproach
+            && distanceSquared <= Math.max(ARRIVAL_EPSILON_SQUARED, stopDistance * stopDistance)) {
             state.requestStop();
             clearOwnedFlightControls(context);
             context.connection().sendChatMessage("[sf-elytra] Destination reached; restoring chest equipment after landing.");
@@ -95,9 +121,15 @@ public final class ElytraController {
             }
             return;
         }
+        if (landingApproach) {
+            targetY += horizontalDistanceSquared > LANDING_FINAL_DISTANCE_SQUARED ? 3.0D : 1.0D;
+        }
 
         if (!ensureElytraEquipped(context, state, player, ActionPriority.ELYTRA_FLIGHT, FLIGHT_OWNER, false)) {
             clearOwnedFlightControls(context);
+            if (state.elytraInventoryOperationPending() || foodActionOwnsMainHand(context)) {
+                return;
+            }
             if (state.markNoElytraWarningShown()) {
                 context.connection().sendChatMessage("[sf-elytra] No sufficiently durable Elytra is available in the inventory.");
             }
@@ -123,7 +155,8 @@ public final class ElytraController {
             tryStartFallFlying(context, state, player, ActionPriority.ELYTRA_FLIGHT, FLIGHT_OWNER);
             return;
         }
-        if (player.isFallFlying() && state.autoRockets() && shouldBoost(state, player, distanceSquared)) {
+        if (player.isFallFlying() && state.autoRockets() && !landingApproach
+            && !state.landingFlareActive() && shouldBoost(state, player, distanceSquared)) {
             useRocket(context, state, player, ActionPriority.ELYTRA_FLIGHT, FLIGHT_OWNER);
         }
     }
@@ -168,6 +201,10 @@ public final class ElytraController {
 
         if (!ensureElytraEquipped(
             context, state, player, ActionPriority.CRITICAL_SURVIVAL, RESCUE_OWNER, true)) {
+            if (state.elytraInventoryOperationPending() || foodActionOwnsMainHand(context)) {
+                clearOwnedControls(context, RESCUE_OWNER, ActionPriority.CRITICAL_SURVIVAL);
+                return;
+            }
             if (state.markNoElytraWarningShown()) {
                 context.connection().sendChatMessage("[sf-elytra] Critical fall detected, but no usable Elytra is available.");
             }
@@ -186,9 +223,8 @@ public final class ElytraController {
         var aimX = player.getX() + velocity.x * 8.0D;
         var aimY = player.getY() + Math.max(12.0D, Math.abs(velocity.y) * 8.0D);
         var aimZ = player.getZ() + velocity.z * 8.0D;
-        faceToward(context, state, player, aimX, aimY, aimZ,
-            ActionPriority.CRITICAL_SURVIVAL, RESCUE_OWNER);
-        setFlightInputs(context, false);
+        applyFlightControls(context, state, player, aimX, aimY, aimZ,
+            ActionPriority.CRITICAL_SURVIVAL, RESCUE_OWNER, false);
 
         if (player.isPassenger()) {
             return;
@@ -219,8 +255,8 @@ public final class ElytraController {
             state.clearNoElytraWarning();
             return true;
         }
-        if (state.elytraRestorePending() || player.hasContainerOpen()
-            || !player.inventoryMenu.getCarried().isEmpty()) {
+        if (state.elytraRestorePending() || state.elytraInventoryOperationPending()
+            || player.hasContainerOpen() || !player.inventoryMenu.getCarried().isEmpty()) {
             return false;
         }
 
@@ -241,43 +277,63 @@ public final class ElytraController {
             || !player.inventoryMenu.getSlot(sourceMenuSlot).mayPickup(player)) {
             return false;
         }
-
-        var lock = context.resourceLock();
         if (foodActionOwnsMainHand(context)) {
-            // Let sf-behavior end and restore its in-progress food swap before replacing chest gear.
             if (emergency && player.isUsingItem()) {
                 gameMode.releaseUsingItem(player);
             }
             return false;
         }
-        if (!lock.tryAcquire(BotResourceLock.ResourceType.CHEST_SLOT, ownerId, priority)) {
-            return false;
-        }
-        if (!lock.tryAcquire(BotResourceLock.ResourceType.MAIN_HAND_ACTION, ownerId, priority)) {
-            lock.release(BotResourceLock.ResourceType.CHEST_SLOT, ownerId);
+        if (!state.markElytraInventoryOperationPending()) {
             return false;
         }
 
-        try {
-            if (player.isUsingItem()) {
-                gameMode.releaseUsingItem(player);
-            }
-            var originalChest = player.inventoryMenu.getSlot(CHEST_MENU_SLOT).getItem().copy();
-            var expectedElytra = player.inventoryMenu.getSlot(sourceMenuSlot).getItem().copy();
-            if (!expectedElytra.is(Items.ELYTRA)
-                || remainingDurability(expectedElytra) < (emergency ? 2 : state.minimumElytraDurability())) {
-                return false;
-            }
-            if (!ElytraInventorySupport.exchangeMenuSlots(
-                gameMode, player, sourceMenuSlot, CHEST_MENU_SLOT, expectedElytra)) {
-                return false;
-            }
-            state.markElytraEquipped(sourceMenuSlot, originalChest);
-            return true;
-        } finally {
-            lock.release(BotResourceLock.ResourceType.MAIN_HAND_ACTION, ownerId);
-            lock.release(BotResourceLock.ResourceType.CHEST_SLOT, ownerId);
+        var expectedElytra = player.inventoryMenu.getSlot(sourceMenuSlot).getItem().copy();
+        var originalChest = player.inventoryMenu.getSlot(CHEST_MENU_SLOT).getItem().copy();
+        if (!expectedElytra.is(Items.ELYTRA)
+            || remainingDurability(expectedElytra) < (emergency ? 2 : state.minimumElytraDurability())) {
+            state.setElytraInventoryOperationPending(false);
+            return false;
         }
+
+        var queued = ElytraInventorySupport.exchangeStacks(
+            context,
+            sourceMenuSlot,
+            CHEST_MENU_SLOT,
+            expectedElytra,
+            originalChest,
+            ownerId,
+            priority,
+            BotResourceLock.ResourceType.CHEST_SLOT,
+            success -> {
+                state.setElytraInventoryOperationPending(false);
+                if (success && !context.isClosed() && !state.isDisposed()) {
+                    state.markElytraEquipped(sourceMenuSlot, originalChest);
+                }
+            },
+            tickContext -> {
+                var currentPlayer = playerFor(tickContext);
+                return currentPlayer != null
+                    && !state.isDisposed()
+                    && state.elytraInventoryOperationPending()
+                    && !state.elytraRestorePending()
+                    && (emergency || state.mode() != ElytraState.FlightMode.STOPPED || state.rescueActive())
+                    && !foodActionOwnsMainHand(tickContext)
+                    && !currentPlayer.hasContainerOpen()
+                    && currentPlayer.inventoryMenu.getCarried().isEmpty()
+                    && ItemStack.matches(currentPlayer.inventoryMenu.getSlot(sourceMenuSlot).getItem(), expectedElytra)
+                    && ItemStack.matches(currentPlayer.inventoryMenu.getSlot(CHEST_MENU_SLOT).getItem(), originalChest);
+            },
+            () -> {
+                var currentPlayer = playerFor(context);
+                var currentGameMode = gameMode(context);
+                if (currentPlayer != null && currentGameMode != null && currentPlayer.isUsingItem()) {
+                    currentGameMode.releaseUsingItem(currentPlayer);
+                }
+            });
+        if (!queued) {
+            state.setElytraInventoryOperationPending(false);
+        }
+        return false;
     }
 
     private static int findBestElytra(LocalPlayer player, int minimumRemainingDurability) {
@@ -319,8 +375,38 @@ public final class ElytraController {
         if (!acquire(context, BotResourceLock.ResourceType.MOVEMENT, ownerId, priority)) {
             return;
         }
-        faceToward(context, state, player, targetX, targetY, targetZ, priority, ownerId);
+        var safeTargetX = targetX;
+        var safeTargetY = targetY;
+        var safeTargetZ = targetZ;
+        if (player.isFallFlying() && forwardObstacleDetected(player)) {
+            state.startObstacleAvoidance();
+        }
+        if (player.isFallFlying() && state.obstacleAvoidanceTicks() > 0) {
+            var look = player.getLookAngle();
+            var side = state.obstacleAvoidanceSide();
+            safeTargetX = player.getX() + look.x * 3.0D - look.z * OBSTACLE_ESCAPE_DISTANCE * side;
+            safeTargetY = player.getY() + Math.max(2.0D, look.y * 3.0D + 2.0D);
+            safeTargetZ = player.getZ() + look.z * 3.0D + look.x * OBSTACLE_ESCAPE_DISTANCE * side;
+        }
+        faceToward(context, state, player, safeTargetX, safeTargetY, safeTargetZ, priority, ownerId);
         setFlightInputs(context, jump);
+    }
+
+    private static boolean forwardObstacleDetected(LocalPlayer player) {
+        if (!(player.level() instanceof ClientLevel level)) {
+            return false;
+        }
+        Vec3 start = player.getEyePosition();
+        Vec3 look = player.getLookAngle();
+        Vec3 end = start.add(look.scale(FORWARD_RAYCAST_DISTANCE));
+        var hit = level.clip(new ClipContext(
+            start,
+            end,
+            ClipContext.Block.COLLIDER,
+            ClipContext.Fluid.NONE,
+            player));
+        return hit.getType() != HitResult.Type.MISS
+            && hit.getLocation().distanceToSqr(start) <= OBSTACLE_DETECTION_DISTANCE_SQUARED;
     }
 
     private static void faceToward(
@@ -407,52 +493,112 @@ public final class ElytraController {
         ActionPriority priority,
         String ownerId
     ) {
-        if (state.rocketRestorePending() || state.rocketCooldownRemaining() > 0) {
+        if (state.rocketRestorePending() || state.rocketInventoryOperationPending()
+            || state.rocketCooldownRemaining() > 0 || player.hasContainerOpen()
+            || !player.inventoryMenu.getCarried().isEmpty() || foodActionOwnsMainHand(context)) {
             return false;
         }
-        var inventory = player.getInventory();
         var rocketInventoryIndex = findFireworkRocket(player);
         if (rocketInventoryIndex < 0) {
             return false;
         }
+        var previousHotbarSlot = player.getInventory().getSelectedSlot();
+        if (rocketInventoryIndex < HOTBAR_SIZE) {
+            state.beginRocketRestore(previousHotbarSlot, rocketInventoryIndex, -1, false);
+            return usePreparedRocket(context, state, player, priority, ownerId);
+        }
+
+        if (!state.markRocketInventoryOperationPending()) {
+            return false;
+        }
+        var sourceMenuSlot = rocketInventoryIndex;
+        var queued = ElytraInventorySupport.swapWithHotbar(
+            context,
+            sourceMenuSlot,
+            previousHotbarSlot,
+            Items.FIREWORK_ROCKET,
+            player.inventoryMenu.getSlot(sourceMenuSlot).getItem().copy(),
+            Items.FIREWORK_ROCKET,
+            ownerId,
+            priority,
+            success -> {
+                state.setRocketInventoryOperationPending(false);
+                if (!success || context.isClosed() || state.isDisposed()) {
+                    return;
+                }
+                state.beginRocketRestore(previousHotbarSlot, previousHotbarSlot, sourceMenuSlot, true);
+                var currentPlayer = playerFor(context);
+                if (currentPlayer != null && shouldUseRocketNow(state, currentPlayer)
+                    && !foodActionOwnsMainHand(context)) {
+                    usePreparedRocket(context, state, currentPlayer, priority, ownerId);
+                } else if (currentPlayer != null) {
+                    restoreRocketIfPending(context, state, currentPlayer);
+                }
+            },
+            tickContext -> {
+                var currentPlayer = playerFor(tickContext);
+                return currentPlayer != null
+                    && !state.isDisposed()
+                    && state.rocketInventoryOperationPending()
+                    && !state.landingFlareActive()
+                    && !foodActionOwnsMainHand(tickContext)
+                    && !currentPlayer.hasContainerOpen()
+                    && currentPlayer.inventoryMenu.getCarried().isEmpty()
+                    && shouldUseRocketNow(state, currentPlayer);
+            },
+            () -> {
+                var currentPlayer = playerFor(context);
+                var currentGameMode = gameMode(context);
+                if (currentPlayer != null && currentGameMode != null && currentPlayer.isUsingItem()) {
+                    currentGameMode.releaseUsingItem(currentPlayer);
+                }
+            });
+        if (!queued) {
+            state.setRocketInventoryOperationPending(false);
+        }
+        return queued;
+    }
+
+    private static boolean usePreparedRocket(
+        BotContext context,
+        ElytraState state,
+        LocalPlayer player,
+        ActionPriority priority,
+        String ownerId
+    ) {
         var gameMode = gameMode(context);
-        if (gameMode == null || player.hasContainerOpen() || !player.inventoryMenu.getCarried().isEmpty()) {
+        if (gameMode == null || foodActionOwnsMainHand(context)) {
             return false;
         }
         var lock = context.resourceLock();
-        if ((priority != ActionPriority.CRITICAL_SURVIVAL && foodActionOwnsMainHand(context))
-            || !lock.tryAcquire(BotResourceLock.ResourceType.MAIN_HAND_ACTION, ownerId, priority)) {
+        if (!lock.tryAcquire(BotResourceLock.ResourceType.MAIN_HAND_ACTION, ownerId, priority)) {
+            restoreRocketIfPending(context, state, player);
             return false;
         }
 
-        var previousHotbarSlot = inventory.getSelectedSlot();
-        var usedHotbarSlot = rocketInventoryIndex < HOTBAR_SIZE ? rocketInventoryIndex : previousHotbarSlot;
-        var sourceMenuSlot = rocketInventoryIndex >= HOTBAR_SIZE ? rocketInventoryIndex : -1;
-        var wasSwapped = rocketInventoryIndex >= HOTBAR_SIZE;
+        var used = false;
         try {
+            var usedHotbarSlot = state.rocketUsedHotbarSlot();
+            if (usedHotbarSlot < 0 || usedHotbarSlot >= HOTBAR_SIZE
+                || !player.getInventory().getItem(usedHotbarSlot).is(Items.FIREWORK_ROCKET)) {
+                return false;
+            }
+            player.getInventory().setSelectedSlot(usedHotbarSlot);
             if (player.isUsingItem()) {
                 gameMode.releaseUsingItem(player);
             }
-            if (wasSwapped && !ElytraInventorySupport.swapWithHotbar(
-                gameMode, player, sourceMenuSlot, usedHotbarSlot)) {
-                return false;
+            used = gameMode.useItem(player, InteractionHand.MAIN_HAND) instanceof InteractionResult.Success;
+            if (used) {
+                state.setRocketCooldownRemaining(state.rocketCooldownTicks());
             }
-            inventory.setSelectedSlot(usedHotbarSlot);
-            var used = false;
-            try {
-                used = gameMode.useItem(player, InteractionHand.MAIN_HAND) instanceof InteractionResult.Success;
-            } finally {
-                state.beginRocketRestore(previousHotbarSlot, usedHotbarSlot, sourceMenuSlot, wasSwapped);
-                if (used) {
-                    state.setRocketCooldownRemaining(state.rocketCooldownTicks());
-                }
-            }
-            // Restore the hotbar/source swap in the same tick so it cannot overlap AutoEat's
-            // delayed slot restoration on a later behavior tick.
-            restoreRocketIfPending(context, state, player);
             return used;
         } finally {
             lock.release(BotResourceLock.ResourceType.MAIN_HAND_ACTION, ownerId);
+            if (!used && !state.rocketRestoreOperationPending()) {
+                restoreRocketIfPending(context, state, player);
+            } else if (used) {
+                restoreRocketIfPending(context, state, player);
+            }
         }
     }
 
@@ -466,46 +612,107 @@ public final class ElytraController {
         return -1;
     }
 
+    private static boolean shouldUseRocketNow(ElytraState state, LocalPlayer player) {
+        if (!player.isFallFlying() || state.rocketCooldownRemaining() > 0) {
+            return false;
+        }
+        if (state.rescueActive()) {
+            return true;
+        }
+        if (!state.autoRockets() || state.landingFlareActive()
+            || state.mode() == ElytraState.FlightMode.STOPPED) {
+            return false;
+        }
+        final double distanceSquared;
+        if (state.mode() == ElytraState.FlightMode.TO) {
+            distanceSquared = player.distanceToSqr(state.targetX(), state.targetY(), state.targetZ());
+        } else {
+            Player target = EntityFinder.findOnlinePlayerOrNull(player, state.targetName());
+            if (target == null || target == player) {
+                return false;
+            }
+            var dx = target.getX() - player.getX();
+            var dy = target.getY() + 3.0D - player.getY();
+            var dz = target.getZ() - player.getZ();
+            distanceSquared = dx * dx + dy * dy + dz * dz;
+        }
+        return shouldBoost(state, player, distanceSquared);
+    }
+
     private static boolean restoreRocketIfPending(BotContext context, ElytraState state, LocalPlayer player) {
         if (!state.rocketRestorePending()) {
             return true;
         }
-        if (player.hasContainerOpen() || !player.inventoryMenu.getCarried().isEmpty()) {
+        if (state.rocketRestoreOperationPending() || player.hasContainerOpen()
+            || !player.inventoryMenu.getCarried().isEmpty() || foodActionOwnsMainHand(context)) {
+            return false;
+        }
+        var previousHotbarSlot = state.rocketPreviousHotbarSlot();
+        if (previousHotbarSlot < 0 || previousHotbarSlot >= HOTBAR_SIZE) {
+            return false;
+        }
+        if (!state.rocketWasSwapped()) {
+            player.getInventory().setSelectedSlot(previousHotbarSlot);
+            state.finishRocketRestore();
+            return true;
+        }
+
+        var sourceMenuSlot = state.rocketSourceMenuSlot();
+        var usedHotbarSlot = state.rocketUsedHotbarSlot();
+        if (sourceMenuSlot < 9 || sourceMenuSlot > 35
+            || usedHotbarSlot < 0 || usedHotbarSlot >= HOTBAR_SIZE
+            || !state.rocketWasSwapped()) {
             return false;
         }
         var priority = state.rescueActive() ? ActionPriority.CRITICAL_SURVIVAL : ActionPriority.ELYTRA_FLIGHT;
         var ownerId = state.rescueActive() ? RESCUE_OWNER : FLIGHT_OWNER;
-        if (foodActionOwnsMainHand(context)) {
-            return false;
-        }
-        var gameMode = gameMode(context);
-        if (gameMode == null) {
-            return false;
-        }
-        var lock = context.resourceLock();
-        if (!lock.tryAcquire(BotResourceLock.ResourceType.MAIN_HAND_ACTION, ownerId, priority)) {
-            return false;
-        }
-        try {
-            var inventory = player.getInventory();
-            if (state.rocketWasSwapped()) {
-                if (player.isUsingItem()) {
-                    gameMode.releaseUsingItem(player);
+        var displacedHotbarStack = player.inventoryMenu.getSlot(sourceMenuSlot).getItem().copy();
+        var displacedHotbarItem = displacedHotbarStack.isEmpty() ? null : displacedHotbarStack.getItem();
+        state.setRocketRestoreOperationPending(true);
+        var queued = ElytraInventorySupport.swapWithHotbar(
+            context,
+            sourceMenuSlot,
+            usedHotbarSlot,
+            displacedHotbarItem,
+            displacedHotbarStack,
+            displacedHotbarItem,
+            ownerId,
+            priority,
+            success -> {
+                state.setRocketRestoreOperationPending(false);
+                if (!success || context.isClosed() || state.isDisposed()) {
+                    return;
                 }
-                if (state.rocketSourceMenuSlot() < 9 || state.rocketSourceMenuSlot() > 35
-                    || !ElytraInventorySupport.swapWithHotbar(
-                        gameMode, player, state.rocketSourceMenuSlot(), state.rocketUsedHotbarSlot())) {
-                    return false;
+                var currentPlayer = playerFor(context);
+                if (currentPlayer == null) {
+                    return;
                 }
-            }
-            if (state.rocketPreviousHotbarSlot() >= 0 && state.rocketPreviousHotbarSlot() < HOTBAR_SIZE) {
-                inventory.setSelectedSlot(state.rocketPreviousHotbarSlot());
-            }
-            state.finishRocketRestore();
-            return true;
-        } finally {
-            lock.release(BotResourceLock.ResourceType.MAIN_HAND_ACTION, ownerId);
+                currentPlayer.getInventory().setSelectedSlot(previousHotbarSlot);
+                state.finishRocketRestore();
+            },
+            tickContext -> {
+                var currentPlayer = playerFor(tickContext);
+                return currentPlayer != null
+                    && !state.isDisposed()
+                    && state.rocketRestorePending()
+                    && state.rocketRestoreOperationPending()
+                    && state.rocketSourceMenuSlot() == sourceMenuSlot
+                    && state.rocketUsedHotbarSlot() == usedHotbarSlot
+                    && !foodActionOwnsMainHand(tickContext)
+                    && !currentPlayer.hasContainerOpen()
+                    && currentPlayer.inventoryMenu.getCarried().isEmpty();
+            },
+            () -> {
+                var currentPlayer = playerFor(context);
+                var currentGameMode = gameMode(context);
+                if (currentPlayer != null && currentGameMode != null && currentPlayer.isUsingItem()) {
+                    currentGameMode.releaseUsingItem(currentPlayer);
+                }
+            });
+        if (!queued) {
+            state.setRocketRestoreOperationPending(false);
         }
+        return false;
     }
 
     private static boolean restoreElytraIfPending(
@@ -518,48 +725,68 @@ public final class ElytraController {
         if (!state.elytraRestorePending()) {
             return true;
         }
-        if (!player.onGround() || player.getItemBySlot(EquipmentSlot.CHEST).is(Items.ELYTRA)
-            == false || player.hasContainerOpen() || !player.inventoryMenu.getCarried().isEmpty()) {
+        if (state.elytraRestoreOperationPending() || !player.onGround()
+            || !player.getItemBySlot(EquipmentSlot.CHEST).is(Items.ELYTRA)
+            || player.hasContainerOpen() || !player.inventoryMenu.getCarried().isEmpty()
+            || foodActionOwnsMainHand(context)) {
             return false;
         }
         var sourceMenuSlot = state.elytraSourceMenuSlot();
-        if (foodActionOwnsMainHand(context)
-            || sourceMenuSlot < 0 || sourceMenuSlot > 44
+        if (sourceMenuSlot < 0 || sourceMenuSlot > 44
             || !player.inventoryMenu.getSlot(CHEST_MENU_SLOT).mayPickup(player)
             || !player.inventoryMenu.getSlot(sourceMenuSlot).mayPickup(player)) {
             return false;
         }
         var originalChest = state.originalChestStackCopy();
-        var sourceStack = player.inventoryMenu.getSlot(sourceMenuSlot).getItem();
-        if (!ItemStack.matches(sourceStack, originalChest)) {
+        var currentElytra = player.inventoryMenu.getSlot(CHEST_MENU_SLOT).getItem().copy();
+        var displacedStack = player.inventoryMenu.getSlot(sourceMenuSlot).getItem();
+        if (!ItemStack.matches(displacedStack, originalChest)) {
             return false;
         }
-        var gameMode = gameMode(context);
-        if (gameMode == null) {
-            return false;
+
+        state.setElytraRestoreOperationPending(true);
+        var queued = ElytraInventorySupport.exchangeStacks(
+            context,
+            sourceMenuSlot,
+            CHEST_MENU_SLOT,
+            originalChest,
+            currentElytra,
+            ownerId,
+            priority,
+            BotResourceLock.ResourceType.CHEST_SLOT,
+            success -> {
+                state.setElytraRestoreOperationPending(false);
+                if (success && !context.isClosed() && !state.isDisposed()) {
+                    state.finishElytraRestore();
+                }
+            },
+            tickContext -> {
+                var currentPlayer = playerFor(tickContext);
+                return currentPlayer != null
+                    && !state.isDisposed()
+                    && state.elytraRestorePending()
+                    && state.elytraRestoreOperationPending()
+                    && currentPlayer.onGround()
+                    && currentPlayer.getItemBySlot(EquipmentSlot.CHEST).is(Items.ELYTRA)
+                    && !foodActionOwnsMainHand(tickContext)
+                    && !currentPlayer.hasContainerOpen()
+                    && currentPlayer.inventoryMenu.getCarried().isEmpty()
+                    && ItemStack.matches(
+                        currentPlayer.inventoryMenu.getSlot(sourceMenuSlot).getItem(), originalChest)
+                    && ItemStack.matches(
+                        currentPlayer.inventoryMenu.getSlot(CHEST_MENU_SLOT).getItem(), currentElytra);
+            },
+            () -> {
+                var currentPlayer = playerFor(context);
+                var currentGameMode = gameMode(context);
+                if (currentPlayer != null && currentGameMode != null && currentPlayer.isUsingItem()) {
+                    currentGameMode.releaseUsingItem(currentPlayer);
+                }
+            });
+        if (!queued) {
+            state.setElytraRestoreOperationPending(false);
         }
-        var lock = context.resourceLock();
-        if (!lock.tryAcquire(BotResourceLock.ResourceType.CHEST_SLOT, ownerId, priority)) {
-            return false;
-        }
-        if (!lock.tryAcquire(BotResourceLock.ResourceType.MAIN_HAND_ACTION, ownerId, priority)) {
-            lock.release(BotResourceLock.ResourceType.CHEST_SLOT, ownerId);
-            return false;
-        }
-        try {
-            if (player.isUsingItem()) {
-                gameMode.releaseUsingItem(player);
-            }
-            if (!ElytraInventorySupport.exchangeMenuSlots(
-                gameMode, player, sourceMenuSlot, CHEST_MENU_SLOT, originalChest)) {
-                return false;
-            }
-            state.finishElytraRestore();
-            return true;
-        } finally {
-            lock.release(BotResourceLock.ResourceType.MAIN_HAND_ACTION, ownerId);
-            lock.release(BotResourceLock.ResourceType.CHEST_SLOT, ownerId);
-        }
+        return false;
     }
 
     private static void clearOwnedFlightControls(BotContext context) {
@@ -605,6 +832,14 @@ public final class ElytraController {
         return context != null && !context.isClosed()
             && context.resourceLock().priorityOf(BotResourceLock.ResourceType.MAIN_HAND_ACTION)
             == ActionPriority.EAT_FOOD.value();
+    }
+
+    private static LocalPlayer playerFor(BotContext context) {
+        if (context == null || context.isClosed()) {
+            return null;
+        }
+        var minecraft = context.connection().minecraft();
+        return minecraft == null ? null : minecraft.player;
     }
 
     private static MultiPlayerGameMode gameMode(BotContext context) {

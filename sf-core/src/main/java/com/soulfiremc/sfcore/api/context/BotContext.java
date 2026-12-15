@@ -9,6 +9,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Consumer;
 
 /**
  * 单个假人（Bot）的线程安全上下文容器。
@@ -36,6 +37,12 @@ public final class BotContext implements AutoCloseable {
 
     /** Per-Bot action leases, advanced once before each registered Tick listener runs. */
     private final BotResourceLock resourceLock = new BotResourceLock();
+
+    /** Cross-plugin inventory click pacing and serialized multi-tick menu transactions. */
+    private final GlobalInventoryLimiter inventoryLimiter = new GlobalInventoryLimiter();
+
+    /** External command/network work is serialized onto this Bot's tick thread. */
+    private final BotTaskQueue taskQueue = new BotTaskQueue();
 
     /** 关闭后置空，避免被外部暂存的 Context 间接持有 Minecraft / LocalPlayer / ClientLevel。 */
     private volatile BotConnection connection;
@@ -89,6 +96,26 @@ public final class BotContext implements AutoCloseable {
     /** Returns the per-Bot action-resource arbiter. */
     public BotResourceLock resourceLock() {
         return resourceLock;
+    }
+
+    /** Returns the shared four-tick container-click limiter for all companion plugins. */
+    public GlobalInventoryLimiter inventoryLimiter() {
+        return inventoryLimiter;
+    }
+
+    /** Reserves the next globally paced container-click slot for this Bot. */
+    boolean canPerformInventoryClick() {
+        return !closed && inventoryLimiter.canPerformInventoryClick();
+    }
+
+    /** Returns the queue used to serialize external work onto the Bot tick thread. */
+    public BotTaskQueue taskQueue() {
+        return taskQueue;
+    }
+
+    /** Enqueues external work for the next Bot tick. */
+    public boolean enqueueTask(Consumer<BotContext> task) {
+        return !closed && taskQueue.enqueue(task);
     }
 
     /**
@@ -239,6 +266,8 @@ public final class BotContext implements AutoCloseable {
             snapshot = attachments.values().toArray();
             attachments.clear();
         }
+        taskQueue.close();
+        inventoryLimiter.close();
         try {
             detachAll(snapshot);
         } finally {
