@@ -8,10 +8,10 @@ import com.soulfiremc.sfcore.api.context.BotContext;
 import com.soulfiremc.sfcore.api.context.BotResourceLock;
 import com.soulfiremc.sfcore.api.context.PlayerInventoryTransaction;
 import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.effect.MobEffectCategory;
-import net.minecraft.world.item.DataComponents;
 import net.minecraft.world.item.consume_effects.ApplyStatusEffectsConsumeEffect;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -159,8 +159,6 @@ public final class AutoEatController {
 
                 // The item was swapped into the hotbar but no longer needs to be eaten. Create a
                 // short restoration session so the same paced global limiter returns it safely.
-                var currentMinecraft = context.connection().minecraft();
-                var currentPlayer = currentMinecraft == null ? null : currentMinecraft.player;
                 if (currentPlayer != null
                     && state.beginEating(previousHotbarSlot, foodHotbarSlot, sourceMenuSlot, true, wasUseKeyDown)) {
                     stopOnTick(context, state, currentPlayer);
