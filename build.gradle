@@ -5,9 +5,8 @@ plugins {
 
 ext {
     // SoulFire 2.10.10 itself is compiled against the Minecraft 26.3 client API.
-    // The Bot protocol can independently target Minecraft 1.21.11.
+    // Remote Bot protocol selection remains SoulFire/ViaVersion-managed and independent.
     minecraftVersion = findProperty('minecraft_version') ?: '26.3'
-    botProtocolVersion = findProperty('bot_protocol_version') ?: '1.21.11'
     fabricLoaderVersion = findProperty('fabric_loader_version') ?: '0.19.5'
     soulFireVersion = findProperty('soulfire_version') ?: '2.10.10'
 }

@@ -27,7 +27,7 @@ public final class FollowController {
         state.resetTargetLostTicks();
         var distanceSquared = player.distanceToSqr(target);
         var stopDistance = state.followStopDistance();
-        MovementHelper.faceTowardEntity(context, player, target, state.rotationScratch());
+        MovementHelper.faceTowardEntity(context, state, player, target, state.rotationScratch());
 
         if (distanceSquared <= stopDistance * stopDistance) {
             MovementHelper.clearInput(context, state);

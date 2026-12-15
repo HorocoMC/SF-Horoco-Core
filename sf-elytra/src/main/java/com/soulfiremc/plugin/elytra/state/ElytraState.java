@@ -21,13 +21,20 @@ public final class ElytraState implements DisposableAttachment {
     private volatile float rescueFallDistance = 8.0F;
     private volatile int takeoffRetryTicks;
     private volatile boolean rescueActive;
+    private volatile boolean landingFlareActive;
+    private volatile int obstacleAvoidanceTicks;
+    private volatile boolean obstacleAvoidanceLeft;
     private volatile boolean noElytraWarningShown;
     private volatile boolean rocketRestorePending;
+    private volatile boolean rocketInventoryOperationPending;
+    private volatile boolean rocketRestoreOperationPending;
     private volatile int rocketPreviousHotbarSlot = -1;
     private volatile int rocketUsedHotbarSlot = -1;
     private volatile int rocketSourceMenuSlot = -1;
     private volatile boolean rocketWasSwapped;
     private volatile boolean elytraRestorePending;
+    private volatile boolean elytraInventoryOperationPending;
+    private volatile boolean elytraRestoreOperationPending;
     private volatile int elytraSourceMenuSlot = -1;
     private volatile ItemStack originalChestStack = ItemStack.EMPTY;
     private volatile boolean needsInputReset;
@@ -95,8 +102,28 @@ public final class ElytraState implements DisposableAttachment {
         return rescueActive;
     }
 
+    public boolean landingFlareActive() {
+        return landingFlareActive;
+    }
+
+    public int obstacleAvoidanceTicks() {
+        return obstacleAvoidanceTicks;
+    }
+
+    public int obstacleAvoidanceSide() {
+        return obstacleAvoidanceLeft ? -1 : 1;
+    }
+
     public boolean rocketRestorePending() {
         return rocketRestorePending;
+    }
+
+    public boolean rocketInventoryOperationPending() {
+        return rocketInventoryOperationPending;
+    }
+
+    public boolean rocketRestoreOperationPending() {
+        return rocketRestoreOperationPending;
     }
 
     public int rocketPreviousHotbarSlot() {
@@ -117,6 +144,14 @@ public final class ElytraState implements DisposableAttachment {
 
     public boolean elytraRestorePending() {
         return elytraRestorePending;
+    }
+
+    public boolean elytraInventoryOperationPending() {
+        return elytraInventoryOperationPending;
+    }
+
+    public boolean elytraRestoreOperationPending() {
+        return elytraRestoreOperationPending;
     }
 
     public int elytraSourceMenuSlot() {
@@ -148,6 +183,8 @@ public final class ElytraState implements DisposableAttachment {
         targetY = y;
         targetZ = z;
         targetLostTicks = 0;
+        landingFlareActive = false;
+        obstacleAvoidanceTicks = 0;
         mode = FlightMode.TO;
         needsInputReset = true;
     }
@@ -163,6 +200,8 @@ public final class ElytraState implements DisposableAttachment {
         targetName = playerName.strip();
         stopDistance = distance;
         targetLostTicks = 0;
+        landingFlareActive = false;
+        obstacleAvoidanceTicks = 0;
         mode = FlightMode.FOLLOW;
         needsInputReset = true;
     }
@@ -175,6 +214,8 @@ public final class ElytraState implements DisposableAttachment {
         mode = FlightMode.STOPPED;
         targetName = null;
         targetLostTicks = 0;
+        landingFlareActive = false;
+        obstacleAvoidanceTicks = 0;
         needsInputReset = true;
     }
 
@@ -224,10 +265,46 @@ public final class ElytraState implements DisposableAttachment {
         if (takeoffRetryTicks > 0) {
             takeoffRetryTicks--;
         }
+        if (obstacleAvoidanceTicks > 0) {
+            obstacleAvoidanceTicks--;
+        }
+    }
+
+    public synchronized boolean beginLandingFlare() {
+        if (landingFlareActive) {
+            return false;
+        }
+        landingFlareActive = true;
+        return true;
+    }
+
+    /** Starts one stable lateral bypass; consecutive rays keep the same side until it expires. */
+    public synchronized void startObstacleAvoidance() {
+        if (obstacleAvoidanceTicks > 0) {
+            return;
+        }
+        obstacleAvoidanceLeft = !obstacleAvoidanceLeft;
+        obstacleAvoidanceTicks = 16;
     }
 
     public synchronized void setRocketCooldownRemaining(int ticks) {
         rocketCooldownRemaining = Math.max(0, ticks);
+    }
+
+    public synchronized boolean markRocketInventoryOperationPending() {
+        if (disposed || rocketInventoryOperationPending || rocketRestorePending) {
+            return false;
+        }
+        rocketInventoryOperationPending = true;
+        return true;
+    }
+
+    public synchronized void setRocketInventoryOperationPending(boolean pending) {
+        rocketInventoryOperationPending = !disposed && pending;
+    }
+
+    public synchronized void setRocketRestoreOperationPending(boolean pending) {
+        rocketRestoreOperationPending = !disposed && pending;
     }
 
     public synchronized void beginRocketRestore(
@@ -236,6 +313,8 @@ public final class ElytraState implements DisposableAttachment {
         int sourceMenuSlot,
         boolean wasSwapped
     ) {
+        rocketInventoryOperationPending = false;
+        rocketRestoreOperationPending = false;
         rocketPreviousHotbarSlot = previousHotbarSlot;
         rocketUsedHotbarSlot = usedHotbarSlot;
         rocketSourceMenuSlot = sourceMenuSlot;
@@ -245,13 +324,33 @@ public final class ElytraState implements DisposableAttachment {
 
     public synchronized void finishRocketRestore() {
         rocketRestorePending = false;
+        rocketInventoryOperationPending = false;
+        rocketRestoreOperationPending = false;
         rocketPreviousHotbarSlot = -1;
         rocketUsedHotbarSlot = -1;
         rocketSourceMenuSlot = -1;
         rocketWasSwapped = false;
     }
 
+    public synchronized boolean markElytraInventoryOperationPending() {
+        if (disposed || elytraInventoryOperationPending || elytraRestorePending) {
+            return false;
+        }
+        elytraInventoryOperationPending = true;
+        return true;
+    }
+
+    public synchronized void setElytraInventoryOperationPending(boolean pending) {
+        elytraInventoryOperationPending = !disposed && pending;
+    }
+
+    public synchronized void setElytraRestoreOperationPending(boolean pending) {
+        elytraRestoreOperationPending = !disposed && pending;
+    }
+
     public synchronized void markElytraEquipped(int sourceMenuSlot, ItemStack displacedChestStack) {
+        elytraInventoryOperationPending = false;
+        elytraRestoreOperationPending = false;
         elytraSourceMenuSlot = sourceMenuSlot;
         originalChestStack = displacedChestStack == null ? ItemStack.EMPTY : displacedChestStack.copy();
         elytraRestorePending = true;
@@ -264,6 +363,8 @@ public final class ElytraState implements DisposableAttachment {
 
     public synchronized void finishElytraRestore() {
         elytraRestorePending = false;
+        elytraInventoryOperationPending = false;
+        elytraRestoreOperationPending = false;
         elytraSourceMenuSlot = -1;
         originalChestStack = ItemStack.EMPTY;
     }
@@ -319,13 +420,20 @@ public final class ElytraState implements DisposableAttachment {
         rocketCooldownRemaining = 0;
         takeoffRetryTicks = 0;
         rescueActive = false;
+        landingFlareActive = false;
+        obstacleAvoidanceTicks = 0;
+        obstacleAvoidanceLeft = false;
         noElytraWarningShown = false;
         rocketRestorePending = false;
+        rocketInventoryOperationPending = false;
+        rocketRestoreOperationPending = false;
         rocketPreviousHotbarSlot = -1;
         rocketUsedHotbarSlot = -1;
         rocketSourceMenuSlot = -1;
         rocketWasSwapped = false;
         elytraRestorePending = false;
+        elytraInventoryOperationPending = false;
+        elytraRestoreOperationPending = false;
         elytraSourceMenuSlot = -1;
         originalChestStack = ItemStack.EMPTY;
         needsInputReset = false;

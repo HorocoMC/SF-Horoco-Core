@@ -1,108 +1,113 @@
 package com.soulfiremc.plugin.behavior.survival;
 
-import net.minecraft.client.multiplayer.MultiPlayerGameMode;
-import net.minecraft.client.player.LocalPlayer;
-import net.minecraft.world.inventory.ContainerInput;
+import com.soulfiremc.sfcore.api.context.ActionPriority;
+import com.soulfiremc.sfcore.api.context.BotContext;
+import com.soulfiremc.sfcore.api.context.BotResourceLock;
+import com.soulfiremc.sfcore.api.context.PlayerInventoryTransaction;
 import net.minecraft.world.item.Item;
-import net.minecraft.world.item.Items;
+import net.minecraft.world.item.ItemStack;
 
-/** Paced inventory clicks using the menu-input API exposed by SoulFire 2.10.10's MC 26.3 host. */
+import java.util.Objects;
+import java.util.function.Consumer;
+import java.util.function.Predicate;
+
+/** Submits player-inventory work to the per-Bot paced transaction queue. */
 public final class InventoryClickHelper {
     public static final int OFFHAND_MENU_SLOT = 45;
 
     private InventoryClickHelper() {
     }
 
-    /** Swaps a menu slot with one of the Bot's selected hotbar indices. */
+    /** Queues a single SWAP input with the Bot's globally shared click limiter. */
     public static boolean swapWithHotbar(
-        MultiPlayerGameMode gameMode,
-        LocalPlayer player,
+        BotContext context,
         int sourceMenuSlot,
-        int hotbarIndex
+        int hotbarIndex,
+        Item expectedHotbarItem,
+        String ownerId,
+        ActionPriority priority,
+        Consumer<Boolean> completion,
+        Predicate<BotContext> precondition
     ) {
-        if (gameMode == null || player == null || sourceMenuSlot < 0 || sourceMenuSlot > 44
-            || hotbarIndex < 0 || hotbarIndex > 8 || !canOpenPlayerInventory(player)) {
+        Objects.requireNonNull(context, "context must not be null");
+        if (context.isClosed()) {
             return false;
         }
-
-        player.sendOpenInventory();
-        try {
-            gameMode.handleContainerInput(
-                player.inventoryMenu.containerId,
-                sourceMenuSlot,
-                hotbarIndex,
-                ContainerInput.SWAP,
-                player);
-            return true;
-        } finally {
-            player.closeContainer();
+        var transaction = PlayerInventoryTransaction.swapWithHotbar(
+            sourceMenuSlot, hotbarIndex, expectedHotbarItem, ownerId, priority);
+        if (completion != null) {
+            transaction.onComplete(completion);
         }
+        if (precondition != null) {
+            transaction.onlyIf(precondition);
+        }
+        return context.inventoryLimiter().enqueue(transaction);
     }
 
-    /** Moves a totem to offhand menu slot 45 and returns any displaced offhand item to its source. */
-    public static boolean moveToOffhand(
-        MultiPlayerGameMode gameMode,
-        LocalPlayer player,
-        int sourceMenuSlot
-    ) {
-        return moveToOffhand(gameMode, player, sourceMenuSlot, Items.TOTEM_OF_UNDYING);
-    }
-
-    /** Exchanges a selected inventory item with offhand slot 45 and safely returns the displaced stack. */
-    public static boolean moveToOffhand(
-        MultiPlayerGameMode gameMode,
-        LocalPlayer player,
-        int sourceMenuSlot,
-        Item expectedItem
-    ) {
-        return exchangeMenuSlots(gameMode, player, sourceMenuSlot, OFFHAND_MENU_SLOT, expectedItem);
-    }
-
-    /** Exchanges two player-inventory menu slots and verifies the expected item at the destination. */
+    /** Queues an exchange and checks the expected item at the destination when it completes. */
     public static boolean exchangeMenuSlots(
-        MultiPlayerGameMode gameMode,
-        LocalPlayer player,
+        BotContext context,
         int sourceMenuSlot,
         int destinationMenuSlot,
-        Item expectedItem
+        Item expectedItem,
+        String ownerId,
+        ActionPriority priority,
+        BotResourceLock.ResourceType equipmentResource,
+        Consumer<Boolean> completion,
+        Predicate<BotContext> precondition
     ) {
-        if (gameMode == null || player == null || expectedItem == null
-            || sourceMenuSlot < 0 || sourceMenuSlot > 44
-            || destinationMenuSlot < 0 || destinationMenuSlot > 45
-            || sourceMenuSlot == destinationMenuSlot || !canOpenPlayerInventory(player)) {
+        Objects.requireNonNull(context, "context must not be null");
+        if (context.isClosed() || expectedItem == null) {
             return false;
         }
-
-        player.sendOpenInventory();
-        try {
-            click(gameMode, player, sourceMenuSlot);
-            click(gameMode, player, destinationMenuSlot);
-            if (!player.inventoryMenu.getCarried().isEmpty()) {
-                click(gameMode, player, sourceMenuSlot);
-            }
-            return player.inventoryMenu.getCarried().isEmpty()
-                && player.inventoryMenu.getSlot(destinationMenuSlot).getItem().is(expectedItem);
-        } finally {
-            player.closeContainer();
+        var transaction = PlayerInventoryTransaction.exchangeItem(
+            sourceMenuSlot, destinationMenuSlot, expectedItem, ownerId, priority, equipmentResource);
+        if (completion != null) {
+            transaction.onComplete(completion);
         }
+        if (precondition != null) {
+            transaction.onlyIf(precondition);
+        }
+        return context.inventoryLimiter().enqueue(transaction);
     }
 
-    /** Local name kept for call-site clarity; uses the host's modern handleContainerInput API. */
-    public static void handleInventoryMouseClick(
-        MultiPlayerGameMode gameMode,
-        LocalPlayer player,
-        int slot,
-        int button,
-        ContainerInput input
+    /** Queues an exchange guarded by both pre-operation stack snapshots. */
+    public static boolean exchangeStacks(
+        BotContext context,
+        int sourceMenuSlot,
+        int destinationMenuSlot,
+        ItemStack expectedSource,
+        ItemStack expectedDestination,
+        String ownerId,
+        ActionPriority priority,
+        BotResourceLock.ResourceType equipmentResource,
+        Consumer<Boolean> completion,
+        Predicate<BotContext> precondition,
+        Runnable beforeInventoryOpen
     ) {
-        gameMode.handleContainerInput(player.inventoryMenu.containerId, slot, button, input, player);
-    }
-
-    private static void click(MultiPlayerGameMode gameMode, LocalPlayer player, int slot) {
-        handleInventoryMouseClick(gameMode, player, slot, 0, ContainerInput.PICKUP);
-    }
-
-    private static boolean canOpenPlayerInventory(LocalPlayer player) {
-        return !player.hasContainerOpen() && player.inventoryMenu.getCarried().isEmpty();
+        Objects.requireNonNull(context, "context must not be null");
+        Objects.requireNonNull(expectedSource, "expectedSource must not be null");
+        Objects.requireNonNull(expectedDestination, "expectedDestination must not be null");
+        if (context.isClosed()) {
+            return false;
+        }
+        var transaction = PlayerInventoryTransaction.exchangeStack(
+            sourceMenuSlot,
+            destinationMenuSlot,
+            expectedSource,
+            expectedDestination,
+            ownerId,
+            priority,
+            equipmentResource);
+        if (completion != null) {
+            transaction.onComplete(completion);
+        }
+        if (precondition != null) {
+            transaction.onlyIf(precondition);
+        }
+        if (beforeInventoryOpen != null) {
+            transaction.beforeInventoryOpen(beforeInventoryOpen);
+        }
+        return context.inventoryLimiter().enqueue(transaction);
     }
 }

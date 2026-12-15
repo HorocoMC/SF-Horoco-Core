@@ -72,7 +72,7 @@ public final class CombatController {
     ) {
         var bot = context.connection();
         var distanceSquared = MovementHelper.distanceToEntityBoxSquared(player, target);
-        var aimErrorSquared = MovementHelper.faceTowardEntity(context, player, target, state.rotationScratch());
+        var aimErrorSquared = MovementHelper.faceTowardEntity(context, state, player, target, state.rotationScratch());
 
         if (distanceSquared > ATTACK_REACH_SQUARED) {
             state.consumeShieldAttackWindow();
@@ -81,7 +81,8 @@ public final class CombatController {
             return;
         }
 
-        if (state.isEatingNow()) {
+        if (state.isEatingNow() || state.isEatingSwapPending() || state.isEatingRestorePending()
+            || state.isOffhandSwapPending()) {
             state.consumeShieldAttackWindow();
             MovementHelper.clearInput(context, state);
             return;

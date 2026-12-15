@@ -32,6 +32,7 @@ public final class AutoShieldController {
     private static final int MAX_PROJECTILE_TICKS_TO_IMPACT = 24;
     private static final int SEGMENT_DISTANCE_ITERATIONS = 8;
     private static final double MIN_FACING_DOT_COSINE_SQUARED = 0.25D;
+    private static final double AXE_FACING_DOT_COSINE_SQUARED = 0.04D;
 
     private AutoShieldController() {
     }
@@ -53,7 +54,8 @@ public final class AutoShieldController {
             return false;
         }
 
-        if (state.isEatingNow()
+        if (state.isEatingNow() || state.isEatingSwapPending() || state.isEatingRestorePending()
+            || state.isOffhandSwapPending()
             || !player.getOffhandItem().is(Items.SHIELD)
             || player.getCooldowns().isOnCooldown(player.getOffhandItem())) {
             stopBlocking(context, state, player);
@@ -68,6 +70,7 @@ public final class AutoShieldController {
 
         MovementHelper.faceTowardEntity(
             context,
+            state,
             player,
             threat,
             state.rotationScratch(),
@@ -246,8 +249,22 @@ public final class AutoShieldController {
         var distanceSquared = dx * dx + dy * dy + dz * dz;
         var lookLengthSquared = look.x * look.x + look.y * look.y + look.z * look.z;
         var dot = look.x * dx + look.y * dy + look.z * dz;
+        var facingThreshold = isHoldingAxe(threat)
+            ? AXE_FACING_DOT_COSINE_SQUARED
+            : MIN_FACING_DOT_COSINE_SQUARED;
         return dot > 0.0D
-            && dot * dot >= MIN_FACING_DOT_COSINE_SQUARED * distanceSquared * lookLengthSquared;
+            && dot * dot >= facingThreshold * distanceSquared * lookLengthSquared;
+    }
+
+    /** Axe attacks can disable shields, so track an axe wielder earlier in their approach. */
+    private static boolean isHoldingAxe(LivingEntity entity) {
+        var heldItem = entity.getMainHandItem();
+        return heldItem.is(Items.WOODEN_AXE)
+            || heldItem.is(Items.STONE_AXE)
+            || heldItem.is(Items.IRON_AXE)
+            || heldItem.is(Items.GOLDEN_AXE)
+            || heldItem.is(Items.DIAMOND_AXE)
+            || heldItem.is(Items.NETHERITE_AXE);
     }
 
     private static boolean isFriendlyBot(Player player) {

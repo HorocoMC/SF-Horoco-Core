@@ -12,7 +12,6 @@ import net.minecraft.tags.FluidTags;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
-import net.minecraft.world.phys.Vec3;
 
 /**
  * Movement helpers routed through SoulFire's ControlState and the shared per-Bot resource arbiter.
@@ -21,7 +20,9 @@ import net.minecraft.world.phys.Vec3;
 public final class MovementHelper {
     public static final float MAX_ROTATION_DEGREES_PER_TICK = 45.0F;
     private static final String OWNER_ID = "sf-behavior:movement";
-    private static final double STUCK_DISPLACEMENT = 0.15D;
+    private static final double TARGET_PREDICTION_TICKS = 4.0D;
+    private static final double MAX_TARGET_HORIZONTAL_LEAD = 1.75D;
+    private static final double MAX_TARGET_VERTICAL_LEAD = 1.0D;
     private static final double LOOKAHEAD_DISTANCE = 1.2D;
     private static final int HAZARD_DEPTH = 3;
 
@@ -135,7 +136,53 @@ public final class MovementHelper {
         return remainingYaw * remainingYaw + remainingPitch * remainingPitch;
     }
 
-    /** Aims at the target's nearest collision-box point with a small velocity lead. */
+    /** Aims at a collision-box point with bounded target-velocity lead and caller priority. */
+    public static float faceTowardEntity(
+        BotContext context,
+        BehaviorState state,
+        LocalPlayer player,
+        Entity target,
+        RotationAngles.Mutable scratch
+    ) {
+        return faceTowardEntity(context, state, player, target, scratch,
+            ActionPriority.COMBAT_FOLLOW, OWNER_ID);
+    }
+
+    /** Aims at a collision-box point with smoothed, clamped target motion. */
+    public static float faceTowardEntity(
+        BotContext context,
+        BehaviorState state,
+        LocalPlayer player,
+        Entity target,
+        RotationAngles.Mutable scratch,
+        ActionPriority priority,
+        String ownerId
+    ) {
+        if (state == null || target == null || player == null) {
+            return Float.POSITIVE_INFINITY;
+        }
+        var velocity = target.getDeltaMovement();
+        state.updateSmoothedTargetVelocity(target.getId(), velocity.x, velocity.y, velocity.z);
+        var leadX = clamp(
+            state.smoothedTargetVelocityX() * TARGET_PREDICTION_TICKS,
+            -MAX_TARGET_HORIZONTAL_LEAD,
+            MAX_TARGET_HORIZONTAL_LEAD);
+        var leadY = clamp(
+            state.smoothedTargetVelocityY() * TARGET_PREDICTION_TICKS,
+            -MAX_TARGET_VERTICAL_LEAD,
+            MAX_TARGET_VERTICAL_LEAD);
+        var leadZ = clamp(
+            state.smoothedTargetVelocityZ() * TARGET_PREDICTION_TICKS,
+            -MAX_TARGET_HORIZONTAL_LEAD,
+            MAX_TARGET_HORIZONTAL_LEAD);
+        var box = target.getBoundingBox();
+        var aimX = clamp(player.getX(), box.minX, box.maxX) + leadX;
+        var aimY = clamp(player.getEyeY(), box.minY, box.maxY) + leadY;
+        var aimZ = clamp(player.getZ(), box.minZ, box.maxZ) + leadZ;
+        return faceToward(context, player, aimX, aimY, aimZ, scratch, priority, ownerId);
+    }
+
+    /** Compatibility overload for callers without a BehaviorState; prediction is still bounded. */
     public static float faceTowardEntity(
         BotContext context,
         LocalPlayer player,
@@ -145,7 +192,7 @@ public final class MovementHelper {
         return faceTowardEntity(context, player, target, scratch, ActionPriority.COMBAT_FOLLOW, OWNER_ID);
     }
 
-    /** Aims at a collision-box point with target-velocity lead and caller-selected priority. */
+    /** Compatibility overload for integrations without a state-owned velocity filter. */
     public static float faceTowardEntity(
         BotContext context,
         LocalPlayer player,
@@ -154,17 +201,20 @@ public final class MovementHelper {
         ActionPriority priority,
         String ownerId
     ) {
-        if (target == null) {
+        if (target == null || player == null) {
             return Float.POSITIVE_INFINITY;
         }
+        var velocity = target.getDeltaMovement();
+        var leadX = clamp(velocity.x * TARGET_PREDICTION_TICKS,
+            -MAX_TARGET_HORIZONTAL_LEAD, MAX_TARGET_HORIZONTAL_LEAD);
+        var leadY = clamp(velocity.y * TARGET_PREDICTION_TICKS,
+            -MAX_TARGET_VERTICAL_LEAD, MAX_TARGET_VERTICAL_LEAD);
+        var leadZ = clamp(velocity.z * TARGET_PREDICTION_TICKS,
+            -MAX_TARGET_HORIZONTAL_LEAD, MAX_TARGET_HORIZONTAL_LEAD);
         var box = target.getBoundingBox();
-        var aimX = clamp(player.getX(), box.minX, box.maxX);
-        var aimY = clamp(player.getEyeY(), box.minY, box.maxY);
-        var aimZ = clamp(player.getZ(), box.minZ, box.maxZ);
-        Vec3 velocity = target.getDeltaMovement();
-        aimX += velocity.x * 0.35D;
-        aimY += velocity.y * 0.35D;
-        aimZ += velocity.z * 0.35D;
+        var aimX = clamp(player.getX(), box.minX, box.maxX) + leadX;
+        var aimY = clamp(player.getEyeY(), box.minY, box.maxY) + leadY;
+        var aimZ = clamp(player.getZ(), box.minZ, box.maxZ) + leadZ;
         return faceToward(context, player, aimX, aimY, aimZ, scratch, priority, ownerId);
     }
 
@@ -193,7 +243,9 @@ public final class MovementHelper {
             return;
         }
         var sidestep = state.updateMovementProgress(player.getX(), player.getZ(), true);
-        setInput(context, state, true, false, sidestep < 0, sidestep > 0, jump, false, sprint);
+        var recoveryJump = state.consumeStuckJumpRequest();
+        setInput(context, state, true, false, sidestep < 0, sidestep > 0,
+            jump || recoveryJump, false, sprint);
     }
 
     /** Turns toward a destination and moves forward with obstacle jumps and stall recovery. */

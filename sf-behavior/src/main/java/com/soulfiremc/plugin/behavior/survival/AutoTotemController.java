@@ -12,16 +12,29 @@ public final class AutoTotemController {
     private AutoTotemController() {
     }
 
-    /** Compatibility overload for integrations that still pass the raw Bot connection. */
+    /** Compatibility overload; submits the update to the owning Bot's tick queue. */
     @Deprecated(forRemoval = false)
     public static boolean tick(BotConnection bot, BehaviorState state, LocalPlayer player) {
-        return tick(CoreAPI.getBotContext(bot), state, player);
+        if (bot == null || state == null) {
+            return false;
+        }
+        return enqueueTick(CoreAPI.getBotContext(bot), state);
     }
 
-    /** Compatibility shim for integrations compiled against the original behavior plugin. */
+    /** Compatibility shim; state and inventory work run on the owning Bot's tick thread. */
     @Deprecated(forRemoval = true)
     public static boolean tick(BotContext context, BehaviorState state, LocalPlayer player) {
-        return OffhandManager.tick(context, state, player);
+        return enqueueTick(context, state);
+    }
+
+    private static boolean enqueueTick(BotContext context, BehaviorState state) {
+        if (context == null || context.isClosed() || state == null) {
+            return false;
+        }
+        return context.enqueueTask(tickContext -> {
+            var minecraft = tickContext.connection().minecraft();
+            OffhandManager.tick(tickContext, state, minecraft == null ? null : minecraft.player);
+        });
     }
 
     /** @return the inventory-menu slot used for offhand actions (45). */

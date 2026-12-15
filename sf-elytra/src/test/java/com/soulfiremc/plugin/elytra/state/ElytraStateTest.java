@@ -53,6 +53,44 @@ class ElytraStateTest {
     }
 
     @Test
+    void landingFlareAndObstacleAvoidanceAreStableAcrossTicks() {
+        var state = new ElytraState();
+        assertTrue(state.beginLandingFlare());
+        assertFalse(state.beginLandingFlare());
+        assertTrue(state.landingFlareActive());
+
+        state.startObstacleAvoidance();
+        var firstSide = state.obstacleAvoidanceSide();
+        assertEquals(-1, firstSide);
+        state.startObstacleAvoidance();
+        assertEquals(firstSide, state.obstacleAvoidanceSide());
+        for (var tick = 0; tick < 16; tick++) {
+            state.tickCooldowns();
+        }
+        assertEquals(0, state.obstacleAvoidanceTicks());
+        state.startObstacleAvoidance();
+        assertEquals(1, state.obstacleAvoidanceSide());
+
+        state.requestStop();
+        assertFalse(state.landingFlareActive());
+        assertEquals(0, state.obstacleAvoidanceTicks());
+    }
+
+    @Test
+    void queuedInventoryOperationFlagsPreventDuplicateScheduling() {
+        var state = new ElytraState();
+        assertTrue(state.markElytraInventoryOperationPending());
+        assertFalse(state.markElytraInventoryOperationPending());
+        state.setElytraInventoryOperationPending(false);
+        assertFalse(state.elytraInventoryOperationPending());
+
+        assertTrue(state.markRocketInventoryOperationPending());
+        assertFalse(state.markRocketInventoryOperationPending());
+        state.setRocketInventoryOperationPending(false);
+        assertFalse(state.rocketInventoryOperationPending());
+    }
+
+    @Test
     void flightConfigurationRejectsUnsafeValuesAndCanBeDisposedRepeatedly() {
         var state = new ElytraState();
         state.setAutoRockets(false);

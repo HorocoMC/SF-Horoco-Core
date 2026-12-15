@@ -4,6 +4,7 @@ import com.soulfiremc.plugin.behavior.state.BehaviorState;
 import com.soulfiremc.sfcore.api.context.ActionPriority;
 import com.soulfiremc.sfcore.api.context.BotContext;
 import com.soulfiremc.sfcore.api.context.BotResourceLock;
+import com.soulfiremc.sfcore.api.context.PlayerInventoryTransaction;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.world.entity.Entity;
@@ -23,9 +24,9 @@ public final class OffhandManager {
     private OffhandManager() {
     }
 
-    /** @return true when an offhand inventory swap took priority this tick. */
+    /** @return true when an offhand inventory swap was submitted this tick. */
     public static boolean tick(BotContext context, BehaviorState state, LocalPlayer player) {
-        if (context == null || context.isClosed() || state == null || player == null) {
+        if (context == null || context.isClosed() || state == null || state.isDisposed() || player == null) {
             return false;
         }
         state.tickOffhandSwapCooldown();
@@ -45,57 +46,79 @@ public final class OffhandManager {
         }
 
         if (offhand.is(desiredItem) || state.offhandSwapCooldown() > 0
+            || state.isOffhandSwapPending()
             || player.hasContainerOpen() || !player.inventoryMenu.getCarried().isEmpty()) {
+            return false;
+        }
+        if (state.isEatingSwapPending() || state.isEatingRestorePending()) {
             return false;
         }
         if (state.isEatingNow() && !crisis) {
             return false;
         }
 
-        var bot = context.connection();
-        var minecraft = bot.minecraft();
-        var gameMode = minecraft == null ? null : minecraft.gameMode;
-        if (gameMode == null) {
-            return false;
-        }
-
-        var lock = context.resourceLock();
-        var priority = crisis ? ActionPriority.CRITICAL_SURVIVAL : ActionPriority.SHIELD_BLOCK;
-        if (!lock.tryAcquire(BotResourceLock.ResourceType.OFFHAND_SLOT, OWNER_ID, priority)) {
-            return false;
-        }
-        if (!lock.tryAcquire(BotResourceLock.ResourceType.MAIN_HAND_ACTION, OWNER_ID, priority)) {
-            lock.release(BotResourceLock.ResourceType.OFFHAND_SLOT, OWNER_ID);
-            return false;
-        }
-
-        try {
-            AutoShieldController.stopBlocking(context, state, player);
+        if (state.isEatingNow()) {
+            // Eating is stopped first; if a swapped food stack still needs restoring, the offhand
+            // transaction waits so a critical totem cannot redirect the inventory cursor.
+            AutoEatController.stop(context, state, player);
             if (state.isEatingNow()) {
-                AutoEatController.stop(context, state, player);
-                if (state.isEatingNow()) {
-                    return false;
-                }
-            }
-
-            // Stopping an inventory-swapped food session can move items between slots. Resolve
-            // the desired stack only after restoration, not before it.
-            var sourceInventoryIndex = findInventoryItem(player, desiredItem);
-            if (sourceInventoryIndex < 0) {
                 return false;
             }
-            var sourceMenuSlot = sourceInventoryIndex < HOTBAR_SIZE
-                ? sourceInventoryIndex + 36
-                : sourceInventoryIndex;
-            if (!InventoryClickHelper.moveToOffhand(gameMode, player, sourceMenuSlot, desiredItem)) {
-                return false;
-            }
-            state.setOffhandSwapCooldown(SWAP_COOLDOWN_TICKS);
-            return true;
-        } finally {
-            lock.release(BotResourceLock.ResourceType.MAIN_HAND_ACTION, OWNER_ID);
-            lock.release(BotResourceLock.ResourceType.OFFHAND_SLOT, OWNER_ID);
         }
+
+        if (state.isEatingSwapPending() || state.isEatingRestorePending()) {
+            return false;
+        }
+        var sourceInventoryIndex = findInventoryItem(player, desiredItem);
+        if (sourceInventoryIndex < 0 || !state.markOffhandSwapPending()) {
+            return false;
+        }
+
+        var sourceMenuSlot = sourceInventoryIndex < HOTBAR_SIZE
+            ? sourceInventoryIndex + 36
+            : sourceInventoryIndex;
+        var priority = crisis ? ActionPriority.CRITICAL_SURVIVAL : ActionPriority.SHIELD_BLOCK;
+        var transaction = PlayerInventoryTransaction.exchangeItem(
+            sourceMenuSlot,
+            InventoryClickHelper.OFFHAND_MENU_SLOT,
+            desiredItem,
+            OWNER_ID,
+            priority,
+            BotResourceLock.ResourceType.OFFHAND_SLOT);
+        transaction.onlyIf(tickContext -> !state.isDisposed()
+            && state.isOffhandSwapPending()
+            && !state.isEatingNow()
+            && !state.isEatingSwapPending()
+            && !state.isEatingRestorePending()
+            && !player.getOffhandItem().is(desiredItem)
+            && player.getInventory().getItem(sourceInventoryIndex).is(desiredItem)
+            && !player.hasContainerOpen()
+            && player.inventoryMenu.getCarried().isEmpty()
+            && desiredItemStillNeeded(state, player, desiredItem));
+        transaction.onComplete(success -> {
+            state.setOffhandSwapPending(false);
+            if (success && !context.isClosed() && !state.isDisposed()) {
+                state.setOffhandSwapCooldown(SWAP_COOLDOWN_TICKS);
+            }
+        });
+        if (!context.inventoryLimiter().enqueue(transaction)) {
+            state.setOffhandSwapPending(false);
+            return false;
+        }
+        AutoShieldController.stopBlocking(context, state, player);
+        return true;
+    }
+
+    private static boolean desiredItemStillNeeded(BehaviorState state, LocalPlayer player, Item desiredItem) {
+        var crisis = state.autoTotem() && isCrisis(state, player, player.getOffhandItem());
+        if (crisis) {
+            return desiredItem == Items.TOTEM_OF_UNDYING;
+        }
+        if (player.getOffhandItem().is(Items.TOTEM_OF_UNDYING)
+            && player.getHealth() + player.getAbsorptionAmount() < state.shieldReturnHealthThreshold()) {
+            return false;
+        }
+        return desiredItem == Items.SHIELD;
     }
 
     private static boolean isCrisis(

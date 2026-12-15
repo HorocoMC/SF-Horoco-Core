@@ -79,6 +79,44 @@ class BehaviorStateTest {
     }
 
     @Test
+    void repeatedStallsAlternateSidestepsAndRequestAJumpAfterTwoFailedRecoveries() {
+        var state = new BehaviorState();
+        assertEquals(0, state.updateMovementProgress(0.0D, 0.0D, true));
+        for (var tick = 0; tick < 19; tick++) {
+            assertEquals(0, state.updateMovementProgress(0.0D, 0.0D, true));
+        }
+        assertEquals(-1, state.updateMovementProgress(0.0D, 0.0D, true));
+        assertEquals(1, state.stuckRecoveryAttempts());
+        assertFalse(state.consumeStuckJumpRequest());
+
+        for (var tick = 0; tick < 19; tick++) {
+            assertEquals(-1, state.updateMovementProgress(0.0D, 0.0D, true));
+        }
+        for (var tick = 0; tick < 19; tick++) {
+            assertEquals(0, state.updateMovementProgress(0.0D, 0.0D, true));
+        }
+        assertEquals(1, state.updateMovementProgress(0.0D, 0.0D, true));
+        assertEquals(2, state.stuckRecoveryAttempts());
+        assertTrue(state.consumeStuckJumpRequest());
+        assertFalse(state.consumeStuckJumpRequest());
+    }
+
+    @Test
+    void targetVelocityPredictionIsSmoothedAndClamped() {
+        var state = new BehaviorState();
+        state.updateSmoothedTargetVelocity(7, 0.4D, 0.2D, 0.0D);
+        assertEquals(0.4D, state.smoothedTargetVelocityX(), 1.0E-9D);
+        state.updateSmoothedTargetVelocity(7, 0.0D, 0.0D, 0.0D);
+        assertEquals(0.26D, state.smoothedTargetVelocityX(), 1.0E-9D);
+        assertEquals(0.13D, state.smoothedTargetVelocityY(), 1.0E-9D);
+
+        state.updateSmoothedTargetVelocity(8, 100.0D, 100.0D, -100.0D);
+        var horizontalSpeed = Math.hypot(state.smoothedTargetVelocityX(), state.smoothedTargetVelocityZ());
+        assertEquals(0.8D, horizontalSpeed, 1.0E-9D);
+        assertEquals(0.6D, state.smoothedTargetVelocityY(), 1.0E-9D);
+    }
+
+    @Test
     void modeChangesAndStopUseExactlyOneInputResetRequest() {
         var state = new BehaviorState();
         state.startFollow("Alex", 3.0D);

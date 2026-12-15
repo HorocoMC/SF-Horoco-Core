@@ -132,10 +132,27 @@ public final class CommandManager {
             }
 
             var context = BotContextManager.getInstance().getOrCreate(bot);
-            switch (command) {
-                case TypedSubCommand typed -> typed.execute(context, invocation);
-                case ISubCommand legacy -> legacy.execute(context, invocation.rawArguments());
-            }
+            context.enqueueTask(tickContext -> {
+                if (!CoreRuntime.isEnabled() || tickContext.isClosed()
+                    || commands.get(invocation.name()) != command) {
+                    return;
+                }
+                try {
+                    switch (command) {
+                        case TypedSubCommand typed -> typed.execute(tickContext, invocation);
+                        case ISubCommand legacy -> legacy.execute(tickContext, invocation.rawArguments());
+                    }
+                } catch (Throwable failure) {
+                    if (failure instanceof VirtualMachineError fatal) {
+                        throw fatal;
+                    }
+                    if (failure instanceof ThreadDeath fatal) {
+                        throw fatal;
+                    }
+                    LOGGER.error("sf-core subcommand '{}{}' failed for bot {} from {}",
+                        invocation.prefix(), invocation.name(), tickContext.getBotName(), source, failure);
+                }
+            });
         } catch (Throwable failure) {
             if (failure instanceof VirtualMachineError fatal) {
                 throw fatal;
