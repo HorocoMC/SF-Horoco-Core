@@ -113,7 +113,7 @@ public final class OffhandManager {
         if (hasNearbyExplosionThreat(player) || AutoShieldController.hasIncomingFireball(player)) {
             return true;
         }
-        return offhand.is(Items.SHIELD) && player.getCooldowns().isOnCooldown(Items.SHIELD);
+        return offhand.is(Items.SHIELD) && player.getCooldowns().isOnCooldown(offhand);
     }
 
     private static boolean hasNearbyExplosionThreat(LocalPlayer player) {

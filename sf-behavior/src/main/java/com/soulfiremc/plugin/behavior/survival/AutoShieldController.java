@@ -11,12 +11,12 @@ import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.monster.Creeper;
 import net.minecraft.world.entity.monster.Enemy;
 import net.minecraft.world.entity.player.Player;
-import net.minecraft.world.entity.projectile.Fireball;
 import net.minecraft.world.entity.projectile.arrow.AbstractArrow;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.phys.AABB;
@@ -55,7 +55,7 @@ public final class AutoShieldController {
 
         if (state.isEatingNow()
             || !player.getOffhandItem().is(Items.SHIELD)
-            || player.getCooldowns().isOnCooldown(Items.SHIELD)) {
+            || player.getCooldowns().isOnCooldown(player.getOffhandItem())) {
             stopBlocking(context, state, player);
             return false;
         }
@@ -111,7 +111,7 @@ public final class AutoShieldController {
             return false;
         }
         for (Entity entity : level.entitiesForRendering()) {
-            if (entity instanceof Fireball && entity.distanceToSqr(player) <= PROJECTILE_THREAT_RADIUS_SQUARED
+            if (isFireball(entity) && entity.distanceToSqr(player) <= PROJECTILE_THREAT_RADIUS_SQUARED
                 && projectileTrajectoryIntersects(entity, player.getBoundingBox())) {
                 return true;
             }
@@ -204,7 +204,7 @@ public final class AutoShieldController {
                 }
                 continue;
             }
-            if ((entity instanceof AbstractArrow || entity instanceof Fireball)
+            if ((entity instanceof AbstractArrow || isFireball(entity))
                 && distanceSquared <= PROJECTILE_THREAT_RADIUS_SQUARED
                 && projectileTrajectoryIntersects(entity, player.getBoundingBox())) {
                 var score = distanceSquared * 0.25D;
@@ -215,6 +215,13 @@ public final class AutoShieldController {
             }
         }
         return closestThreat;
+    }
+
+    private static boolean isFireball(Entity entity) {
+        var type = entity.getType();
+        return type == EntityTypes.FIREBALL
+            || type == EntityTypes.SMALL_FIREBALL
+            || type == EntityTypes.DRAGON_FIREBALL;
     }
 
     private static boolean isHostileFacingPlayer(LivingEntity threat, LocalPlayer player) {
