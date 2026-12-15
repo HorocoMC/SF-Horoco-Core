@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "id": "sf-behavior",
+  "version": "${version}",
+  "name": "sf-behavior",
+  "description": "${description}",
+  "authors": [
+    "SoulFire"
+  ],
+  "contact": {
+    "website": "https://github.com/HorocoMC/SoulFire-Core"
+  },
+  "license": "MIT",
+  "environment": "client",
+  "entrypoints": {
+    "main": [
+      "com.soulfiremc.plugin.behavior.BehaviorMod"
+    ]
+  },
+  "depends": {
+    "fabricloader": "*",
+    "minecraft": "*",
+    "soulfire": "*",
+    "sf-core": "*"
+  }
+}

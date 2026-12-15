@@ -1,0 +1,177 @@
+package com.soulfiremc.plugin.behavior;
+
+import com.soulfiremc.plugin.behavior.api.BehaviorAPI;
+import com.soulfiremc.plugin.behavior.command.AttackCommand;
+import com.soulfiremc.sfcore.api.command.ISubCommand;
+import com.soulfiremc.plugin.behavior.command.BehaviorConfigCommand;
+import com.soulfiremc.plugin.behavior.command.FollowCommand;
+import com.soulfiremc.plugin.behavior.command.GotoCommand;
+import com.soulfiremc.plugin.behavior.command.GuardCommand;
+import com.soulfiremc.plugin.behavior.command.StatusCommand;
+import com.soulfiremc.plugin.behavior.command.StopCommand;
+import com.soulfiremc.plugin.behavior.controller.CombatController;
+import com.soulfiremc.plugin.behavior.controller.FollowController;
+import com.soulfiremc.plugin.behavior.controller.GotoController;
+import com.soulfiremc.plugin.behavior.controller.GuardController;
+import com.soulfiremc.plugin.behavior.controller.MovementHelper;
+import com.soulfiremc.plugin.behavior.state.BehaviorMode;
+import com.soulfiremc.plugin.behavior.state.BehaviorState;
+import com.soulfiremc.plugin.behavior.survival.AutoEatController;
+import com.soulfiremc.plugin.behavior.survival.AutoTotemController;
+import com.soulfiremc.server.api.ExternalPlugin;
+import com.soulfiremc.server.api.PluginInfo;
+import com.soulfiremc.server.api.ServerContext;
+import com.soulfiremc.server.bot.BotConnection;
+import com.soulfiremc.sfcore.api.CoreAPI;
+import com.soulfiremc.sfcore.api.context.BotContext;
+import com.soulfiremc.sfcore.api.event.EventBus;
+import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.client.player.LocalPlayer;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+/** Registers the behavior command set and drives the per-Bot controllers from sf-core ticks. */
+public final class BehaviorPlugin extends ExternalPlugin {
+    private static final Logger LOGGER = LoggerFactory.getLogger(BehaviorPlugin.class);
+
+    private final ISubCommand[] commands = {
+        new FollowCommand(),
+        new GotoCommand(),
+        new AttackCommand(),
+        new GuardCommand(),
+        new StopCommand(),
+        new StatusCommand(),
+        new BehaviorConfigCommand()
+    };
+    private final EventBus.BotTickCallback tickListener = this::onBotTick;
+
+    public BehaviorPlugin() {
+        super(new PluginInfo(
+            "sf-behavior",
+            "1.0.0",
+            "Per-Bot follow, navigation, combat, guard, and survival behavior controllers.",
+            "SoulFire",
+            "MIT",
+            "https://github.com/HorocoMC/SoulFire-Core"
+        ));
+    }
+
+    @Override
+    public void onEnable(ServerContext context) {
+        if (!CoreAPI.isEnabled()) {
+            throw new IllegalStateException("sf-core must be enabled before sf-behavior");
+        }
+
+        var registeredCommands = 0;
+        try {
+            for (var command : commands) {
+                CoreAPI.registerCommand(command);
+                registeredCommands++;
+            }
+            CoreAPI.registerTickListener(tickListener);
+            LOGGER.info("sf-behavior enabled with {} commands", registeredCommands);
+        } catch (RuntimeException | Error failure) {
+            for (var index = 0; index < registeredCommands; index++) {
+                CoreAPI.unregisterCommand(commands[index].getName());
+            }
+            throw failure;
+        }
+    }
+
+    @Override
+    public void onDisable() {
+        if (!CoreAPI.isEnabled()) {
+            return;
+        }
+
+        CoreAPI.unregisterTickListener(tickListener);
+        for (var command : commands) {
+            CoreAPI.unregisterCommand(command.getName());
+        }
+
+        var contexts = CoreAPI.botContextManager().allContexts();
+        for (var context : contexts) {
+            var state = context.getAttachmentOrNull(BehaviorState.class);
+            if (state == null) {
+                continue;
+            }
+            releaseControls(context, state);
+            context.removeAttachment(BehaviorState.class);
+        }
+        LOGGER.info("sf-behavior disabled and detached Bot states");
+    }
+
+    private void onBotTick(BotContext context) {
+        if (!CoreAPI.isEnabled() || context.isClosed()) {
+            return;
+        }
+
+        final BotConnection bot;
+        try {
+            bot = context.connection();
+        } catch (IllegalStateException closedDuringTick) {
+            return;
+        }
+        if (bot.isDisconnecting()) {
+            return;
+        }
+
+        var minecraft = bot.minecraft();
+        var player = minecraft == null ? null : minecraft.player;
+        if (player == null || player.isRemoved() || !(player.level() instanceof ClientLevel)) {
+            return;
+        }
+
+        final BehaviorState state;
+        try {
+            state = BehaviorAPI.getState(context);
+        } catch (IllegalStateException contextClosedDuringTick) {
+            return;
+        }
+        if (state.isDisposed()) {
+            return;
+        }
+
+        if (state.consumeInputResetRequest()) {
+            MovementHelper.clearInput(bot);
+        }
+
+        var totemAction = AutoTotemController.tick(bot, state, player);
+        if (!totemAction) {
+            AutoEatController.tick(bot, state, player);
+        }
+
+        switch (state.mode()) {
+            case IDLE -> {
+                // Survival controllers continue to run while no movement/combat behavior is active.
+            }
+            case FOLLOW -> FollowController.tick(context, state, player);
+            case GOTO -> GotoController.tick(bot, state, player);
+            case ATTACK -> CombatController.tickPlayerTarget(context, state, player);
+            case GUARD -> GuardController.tick(context, state, player);
+        }
+
+        // Also handle one-shot reset requests created by a controller that completed this tick.
+        if (state.consumeInputResetRequest()) {
+            MovementHelper.clearInput(bot);
+        }
+    }
+
+    private static void releaseControls(BotContext context, BehaviorState state) {
+        if (context.isClosed()) {
+            return;
+        }
+        try {
+            var bot = context.connection();
+            var minecraft = bot.minecraft();
+            LocalPlayer player = minecraft == null ? null : minecraft.player;
+            if (player != null) {
+                AutoEatController.stop(bot, state, player);
+                MovementHelper.clearInput(bot);
+            }
+            state.stopBehavior();
+        } catch (IllegalStateException ignored) {
+            // The connection may already have been detached during plugin shutdown.
+        }
+    }
+}
