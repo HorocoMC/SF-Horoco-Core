@@ -53,7 +53,7 @@ Commands are registered through Core's source-aware command bus and explicitly a
 #bconfig <crit|totem|eat> <on|off>
 ```
 
-`#stop` sets the mode to `IDLE` and requests a one-shot neutral movement input. Follow and guard time out safely after 200 missing-target ticks. The controllers use squared-distance checks, no streams, cached movement `Input`/`Vec2` values, and a 45-degree-per-tick turn cap. Combat checks the sf-core Bot registry before every player attack, waits for at least 0.95 attack strength, checks the remaining yaw/pitch error stays below 10 degrees, and only performs configured critical attacks while falling. Eating keeps movement available while suppressing melee attacks.
+`#stop` sets the mode to `IDLE` and requests a one-shot neutral movement input. Follow and guard time out safely after 200 missing-target ticks. The controllers use squared-distance checks, no streams, SoulFire's `ControlState` movement API, and a 45-degree-per-tick turn cap. Combat checks the sf-core Bot registry before every player attack, waits for at least 0.95 attack strength, checks the remaining yaw/pitch error stays below 10 degrees, and only performs configured critical attacks while falling. Eating keeps movement available while suppressing melee attacks.
 
 Auto-totem checks the offhand every tick and uses paced inventory-menu clicks to equip a backpack totem into slot 45, with a four-tick cooldown. Auto-eat uses `DataComponents.FOOD` and `DataComponents.CONSUMABLE`, rejects rotten flesh, poisonous potatoes, spider eyes, pufferfish, suspicious stew, and consumables with harmful status effects; at full hunger it only tries foods that can be consumed at full hunger. It restores the prior selected slot and any inventory swap when finished. This implementation intentionally uses the pinned 2.10.10 host API (`handleContainerInput` on MC 26.3). It is not source-compatible with a Fabric host built on MC 1.21.11, where inventory clicks use the older `handleInventoryMouseClick`/click-type API; switching the host dependency to 1.21.11 requires a version-specific inventory adapter and matching SoulFire host build.
 
@@ -67,13 +67,13 @@ Requires a Java 25 JDK. From the repository root:
 ./gradlew clean build
 ```
 
-The build produces independent remapped mod JARs:
+The build produces independent plugin JARs:
 
 ```text
 sf-core/build/libs/sf-core.jar
 sf-behavior/build/libs/sf-behavior.jar
 ```
 
-Install both JARs in SoulFire's `minecraft/mods/` directory. `sf-behavior` declares `sf-core` as a Fabric dependency and uses `compileOnly project(path: ':sf-core', configuration: 'namedElements')`, so it does not bundle the core JAR.
+Install both JARs in SoulFire's `minecraft/mods/` directory. `sf-behavior` declares `sf-core` as a Fabric dependency and uses `compileOnly project(':sf-core')`, so it does not bundle the core JAR. Its test source set also declares the core with `testImplementation` so the core API is available when compiling and running tests.
 
 The GitHub Actions workflow builds the pinned SoulFire 2.10.10 source into Maven Local, then runs the complete multi-project build and tests and uploads both plugin JARs.

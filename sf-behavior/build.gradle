@@ -2,4 +2,5 @@ dependencies {
     // Both plugins use Loom's no-remap configuration for Minecraft 26.3; compile against the
     // core's regular Java API variant without bundling sf-core into this plugin JAR.
     compileOnly project(':sf-core')
+    testImplementation project(':sf-core')
 }
