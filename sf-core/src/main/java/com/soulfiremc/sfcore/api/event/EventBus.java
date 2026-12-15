@@ -128,10 +128,7 @@ public final class EventBus {
                 registration.callback.onTick(context);
                 registration.consecutiveFailures.set(0);
             } catch (Throwable failure) {
-                if (failure instanceof VirtualMachineError fatal) {
-                    throw fatal;
-                }
-                if (failure instanceof ThreadDeath fatal) {
+                if (failure instanceof Error fatal) {
                     throw fatal;
                 }
                 var failures = registration.consecutiveFailures.incrementAndGet();

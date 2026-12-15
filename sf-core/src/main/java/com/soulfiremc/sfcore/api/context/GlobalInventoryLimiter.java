@@ -64,10 +64,7 @@ public final class GlobalInventoryLimiter {
         try {
             complete = operation.tick(context);
         } catch (Throwable failure) {
-            if (failure instanceof VirtualMachineError fatal) {
-                throw fatal;
-            }
-            if (failure instanceof ThreadDeath fatal) {
+            if (failure instanceof Error fatal) {
                 throw fatal;
             }
             final boolean continueRecovery;
