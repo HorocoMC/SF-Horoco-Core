@@ -217,7 +217,8 @@ public final class BotContext implements AutoCloseable {
      * 关闭上下文、清理全部 attachment，并释放对 BotConnection 的引用。
      *
      * <p><strong>Thread-safe, idempotent：</strong>并发或重复调用只会执行一次清理。每个不同对象
-     * identity 最多调用一次清理钩子；单个钩子失败会记录日志并继续清理其余 attachment。</p>
+     * identity 最多调用一次清理钩子；{@link BotContextAttachment}、{@link DisposableAttachment}
+     * 或 {@link AutoCloseable} 附件会被释放。单个钩子失败会记录日志并继续清理其余 attachment。</p>
      */
     @Override
     public void close() {
@@ -272,6 +273,7 @@ public final class BotContext implements AutoCloseable {
         try {
             switch (attachment) {
                 case BotContextAttachment lifecycle -> lifecycle.onDetach(this);
+                case DisposableAttachment disposable -> disposable.dispose();
                 case AutoCloseable closeable -> closeable.close();
                 default -> {
                     // 普通 POJO 无需额外清理。

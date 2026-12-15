@@ -65,6 +65,14 @@ class CommandManagerTest {
     }
 
     @Test
+    void commandSnapshotCannotMutateInternalRegistry() {
+        var manager = CommandManager.getInstance();
+        var snapshot = manager.allCommands();
+        assertThrows(UnsupportedOperationException.class, snapshot::clear);
+        assertTrue(manager.getCommand("ping").isPresent());
+    }
+
+    @Test
     void registerRejectsWhitespaceInCommandName() {
         var manager = CommandManager.getInstance();
         assertThrows(IllegalArgumentException.class,
@@ -114,13 +122,42 @@ class CommandManagerTest {
         var manager = CommandManager.getInstance();
         assertFalse(manager.parseInput("hello").isPresent());
         assertFalse(manager.parseInput("#  ").isPresent());
+        assertFalse(manager.parseInput("   ").isPresent());
         assertFalse(manager.parseInput(null).isPresent());
+    }
+
+    @Test
+    void parserTrimsInputAndHandlesRepeatedUnicodeWhitespaceCaseInsensitively() {
+        var invocation = CommandManager.getInstance()
+            .parseInput("  \t#PiNg\u2003Steve   64  \n").orElseThrow();
+        assertEquals("ping", invocation.name());
+        assertArrayEquals(new String[]{"Steve", "64"}, invocation.rawArguments());
+    }
+
+    @Test
+    void parserRejectsCommandsLongerThanTheConfiguredLimit() {
+        var manager = CommandManager.getInstance();
+        assertEquals(CommandManager.MAX_COMMAND_LENGTH, "#".length() + "x".repeat(511).length());
+        assertTrue(manager.parseInput("#" + "x".repeat(511)).isPresent());
+        assertFalse(manager.parseInput("#" + "x".repeat(512)).isPresent());
+        assertFalse(manager.isCommand("#" + "x".repeat(512)));
+    }
+
+    @Test
+    void defaultCommandAuthorizationRejectsInGameChat() {
+        var command = new FakeCommand("secure");
+        assertFalse(command.canExecute(CommandSource.IN_GAME_CHAT));
+        assertTrue(command.canExecute(CommandSource.CLIENT_CONSOLE));
+        assertTrue(command.canExecute(CommandSource.SYSTEM_INTERNAL));
+        assertFalse(command.canExecute(null));
+        assertTrue(new CommandManager.PingCommand().canExecute(CommandSource.IN_GAME_CHAT));
     }
 
     @Test
     void isCommandChecksPrefix() {
         var manager = CommandManager.getInstance();
         assertTrue(manager.isCommand("#ping"));
+        assertTrue(manager.isCommand("  #ping  "));
         assertTrue(manager.isCommand("#"));
         assertFalse(manager.isCommand("ping"));
         assertFalse(manager.isCommand(""));

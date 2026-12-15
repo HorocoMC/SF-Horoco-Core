@@ -45,6 +45,8 @@ class LookAtCalculatorTest {
     void lookStraightUpAndDown() {
         var up = LookAtCalculator.getLookAtAngles(0, 0, 0, 0, 10, 0);
         var down = LookAtCalculator.getLookAtAngles(0, 0, 0, 0, -10, 0);
+        assertEquals(0.0F, up.yaw(), EPS);
+        assertEquals(0.0F, down.yaw(), EPS);
         assertEquals(-90.0F, up.pitch(), EPS);
         assertEquals(90.0F, down.pitch(), EPS);
     }
@@ -75,6 +77,20 @@ class LookAtCalculatorTest {
         LookAtCalculator.getLookAtAngles(0, 0, 0, 10, 10, 0, output);
         assertEquals(-90.0F, output.yaw(), EPS);
         assertEquals(-45.0F, output.pitch(), EPS);
+
+        LookAtCalculator.getLookAtAngles(5, 64, 5, 5, 64, 5, output);
+        assertEquals(0.0F, output.yaw(), EPS);
+        assertEquals(0.0F, output.pitch(), EPS);
+    }
+
+    @Test
+    void extremeCoordinatesStillProduceFiniteAngles() {
+        var angles = LookAtCalculator.getLookAtAngles(
+            0.0D, 0.0D, 0.0D, 1.0E200D, 1.0E200D, -1.0E200D);
+        assertTrue(Float.isFinite(angles.yaw()));
+        assertTrue(Float.isFinite(angles.pitch()));
+        assertTrue(angles.yaw() >= -180.0F && angles.yaw() <= 180.0F);
+        assertTrue(angles.pitch() >= -90.0F && angles.pitch() <= 90.0F);
     }
 
     @Test
@@ -82,7 +98,10 @@ class LookAtCalculatorTest {
         var angles = LookAtCalculator.getLookAtAngles(Double.NaN, 0, 0, 1, 1, 1);
         assertSame(RotationAngles.ZERO, angles);
         assertEquals(0.0F, LookAtCalculator.normalizeYaw(Float.NaN), EPS);
+        assertEquals(0.0F, LookAtCalculator.normalizeYaw(Float.POSITIVE_INFINITY), EPS);
         assertEquals(0.0F, LookAtCalculator.clampPitch(Float.NaN), EPS);
+        assertEquals(90.0F, LookAtCalculator.clampPitch(Float.POSITIVE_INFINITY), EPS);
+        assertEquals(-90.0F, LookAtCalculator.clampPitch(Float.NEGATIVE_INFINITY), EPS);
     }
 
     @Test
