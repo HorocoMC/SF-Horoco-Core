@@ -8,7 +8,7 @@ import java.util.Objects;
  * <p>纯函数、无状态、线程安全。公式与 SoulFire 的
  * {@code BotRotationController.calculateLookAtRotation} 保持一致：</p>
  * <ul>
- *   <li>Yaw：{@code degrees(atan2(dz, dx)) - 90}，规范化到 {@code [-180, 180]}；</li>
+ *   <li>Yaw：{@code degrees(atan2(dz, dx)) - 90}，水平分量为零时使用中性值 0，并规范化到 {@code [-180, 180]}；</li>
  *   <li>Pitch：{@code -degrees(atan2(dy, horizontalDistance))}，钳制到 {@code [-90, 90]}。</li>
  * </ul>
  *
@@ -19,6 +19,8 @@ import java.util.Objects;
 public final class LookAtCalculator {
     /** 平方距离小于等于该值时视为重合（单位为方块平方）。 */
     private static final double MIN_DISTANCE_SQUARED = 1.0E-12D;
+    /** Finite calculations never produce this NaN payload; it marks an invalid/degenerate result. */
+    private static final long INVALID_RESULT = pack(Float.NaN, Float.NaN);
 
     /** 工具类，禁止实例化。 */
     private LookAtCalculator() {
@@ -43,7 +45,7 @@ public final class LookAtCalculator {
         double toX, double toEyeY, double toZ
     ) {
         var packed = calculatePacked(fromX, fromEyeY, fromZ, toX, toEyeY, toZ);
-        if (packed == 0L) {
+        if (packed == INVALID_RESULT) {
             return RotationAngles.ZERO;
         }
         return new RotationAngles(unpackYaw(packed), unpackPitch(packed));
@@ -72,7 +74,11 @@ public final class LookAtCalculator {
     ) {
         Objects.requireNonNull(output, "output must not be null");
         var packed = calculatePacked(fromX, fromEyeY, fromZ, toX, toEyeY, toZ);
-        output.set(unpackYaw(packed), unpackPitch(packed));
+        if (packed == INVALID_RESULT) {
+            output.set(0.0F, 0.0F);
+        } else {
+            output.set(unpackYaw(packed), unpackPitch(packed));
+        }
         return output;
     }
 
@@ -86,7 +92,7 @@ public final class LookAtCalculator {
     ) {
         if (!Double.isFinite(fromX) || !Double.isFinite(fromEyeY) || !Double.isFinite(fromZ)
             || !Double.isFinite(toX) || !Double.isFinite(toEyeY) || !Double.isFinite(toZ)) {
-            return pack(0.0F, 0.0F);
+            return INVALID_RESULT;
         }
 
         var dx = toX - fromX;
@@ -94,18 +100,21 @@ public final class LookAtCalculator {
         var dz = toZ - fromZ;
         if (!Double.isFinite(dx) || !Double.isFinite(dy) || !Double.isFinite(dz)) {
             // 两个有限坐标相减溢出时，不向 Minecraft 控制器传递 NaN/无穷角度。
-            return pack(0.0F, 0.0F);
+            return INVALID_RESULT;
         }
 
         // 先以平方距离做近零阈值判断。这里不执行 sqrt；极近目标的方向没有稳定意义。
         // 对极大坐标平方溢出为 +Infinity 是安全的：后续 atan2 仍可正常处理。
         var distanceSquared = Math.fma(dx, dx, Math.fma(dy, dy, dz * dz));
         if (distanceSquared <= MIN_DISTANCE_SQUARED) {
-            return pack(0.0F, 0.0F);
+            return INVALID_RESULT;
         }
 
         var horizontalDistance = Math.hypot(dx, dz);
-        var yaw = (float) Math.toDegrees(Math.atan2(dz, dx)) - 90.0F;
+        // Yaw has no geometric meaning for a purely vertical direction; choose a stable neutral value.
+        var yaw = dx == 0.0D && dz == 0.0D
+            ? 0.0F
+            : (float) Math.toDegrees(Math.atan2(dz, dx)) - 90.0F;
         var pitch = (float) -Math.toDegrees(Math.atan2(dy, horizontalDistance));
         return pack(normalizeYaw(yaw), clampPitch(pitch));
     }

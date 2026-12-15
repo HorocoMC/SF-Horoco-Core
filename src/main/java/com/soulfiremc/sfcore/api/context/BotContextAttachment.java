@@ -7,8 +7,8 @@ package com.soulfiremc.sfcore.api.context;
  * 释放持有的实体、世界、线程、订阅或其他外部资源。清理钩子在触发移除的线程上
  * 同步执行；实现应快速返回，并自行处理它拥有的并发状态。</p>
  *
- * <p>若同一 attachment 同时实现本接口与 {@link AutoCloseable}，上下文仅调用
- * {@link #onDetach(BotContext)}；不要依赖两种钩子都会被调用。</p>
+ * <p>若同一 attachment 同时实现本接口与 {@link DisposableAttachment} 或 {@link AutoCloseable}，
+ * 上下文仅调用 {@link #onDetach(BotContext)}；不要依赖其他钩子都会被调用。</p>
  */
 @FunctionalInterface
 public interface BotContextAttachment {

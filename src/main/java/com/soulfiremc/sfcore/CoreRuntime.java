@@ -1,0 +1,118 @@
+package com.soulfiremc.sfcore;
+
+import com.soulfiremc.sfcore.api.command.CommandManager;
+import com.soulfiremc.sfcore.api.context.BotContextManager;
+import com.soulfiremc.sfcore.api.event.EventBus;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.TimeUnit;
+
+/** Internal lifecycle coordinator shared by the plugin entry point and the public facade. */
+public final class CoreRuntime {
+    private static final Logger LOGGER = LoggerFactory.getLogger(CoreRuntime.class);
+    private static final long CONTEXT_SWEEP_SECONDS = 30L;
+
+    private enum State {
+        DISABLED,
+        STARTING,
+        ENABLED,
+        STOPPING
+    }
+
+    private static volatile State state = State.DISABLED;
+    private static volatile ScheduledExecutorService contextSweeper;
+
+    private CoreRuntime() {
+    }
+
+    /** Returns whether sf-core has completed plugin startup and accepts API calls. */
+    public static boolean isEnabled() {
+        return state == State.ENABLED;
+    }
+
+    /** Called only by {@link CorePlugin} from SoulFire's plugin lifecycle. */
+    static synchronized void enable() {
+        if (state == State.ENABLED) {
+            return;
+        }
+        if (state != State.DISABLED) {
+            throw new IllegalStateException("sf-core is already changing lifecycle state: " + state);
+        }
+
+        state = State.STARTING;
+        try {
+            BotContextManager.getInstance().start();
+            CommandManager.getInstance().restoreBuiltInCommands();
+            EventBus.getInstance().clearTickListeners();
+            startContextSweeper();
+            state = State.ENABLED;
+            LOGGER.info("sf-core runtime enabled");
+        } catch (RuntimeException | Error failure) {
+            state = State.STOPPING;
+            cleanupRegistriesAndContexts();
+            state = State.DISABLED;
+            throw failure;
+        }
+    }
+
+    /** Called only by {@link CorePlugin} from SoulFire's plugin lifecycle. */
+    static synchronized void disable() {
+        if (state == State.STOPPING) {
+            return;
+        }
+        state = State.STOPPING;
+        cleanupRegistriesAndContexts();
+        state = State.DISABLED;
+        LOGGER.info("sf-core runtime disabled");
+    }
+
+    private static void startContextSweeper() {
+        ThreadFactory factory = runnable -> {
+            var thread = new Thread(runnable, "sf-core-context-sweeper");
+            thread.setDaemon(true);
+            return thread;
+        };
+        var executor = Executors.newSingleThreadScheduledExecutor(factory);
+        contextSweeper = executor;
+        executor.scheduleWithFixedDelay(() -> {
+            try {
+                BotContextManager.getInstance().sweepStaleContextsIfDue();
+            } catch (Throwable failure) {
+                // A periodic-task exception would otherwise cancel all future scheduled executions.
+                LOGGER.error("Failed to sweep stale sf-core BotContexts", failure);
+            }
+        }, CONTEXT_SWEEP_SECONDS, CONTEXT_SWEEP_SECONDS, TimeUnit.SECONDS);
+    }
+
+    private static void cleanupRegistriesAndContexts() {
+        var executor = contextSweeper;
+        contextSweeper = null;
+        if (executor != null) {
+            runCleanup("context sweeper", () -> {
+                executor.shutdownNow();
+                try {
+                    if (!executor.awaitTermination(5L, TimeUnit.SECONDS)) {
+                        LOGGER.warn("sf-core context sweeper did not terminate within five seconds");
+                    }
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                }
+            });
+        }
+        runCleanup("tick listeners", EventBus.getInstance()::clearTickListeners);
+        runCleanup("command registry", CommandManager.getInstance()::clearCommands);
+        runCleanup("bot contexts", BotContextManager.getInstance()::stopAndClear);
+    }
+
+    private static void runCleanup(String resource, Runnable cleanup) {
+        try {
+            cleanup.run();
+        } catch (Throwable failure) {
+            LOGGER.error("Failed to clear sf-core {} during shutdown", resource, failure);
+        }
+    }
+}

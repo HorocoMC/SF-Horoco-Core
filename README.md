@@ -21,18 +21,21 @@ SoulFire 平台的核心基础设施插件：为后续 Behavior、AI 与集群�
 src/main/java/com/soulfiremc/sfcore/
 ├── CoreMod.java                            # Fabric 入口：SoulFireAPI.loadPlugin(new CorePlugin())
 ├── CorePlugin.java                         # 桥接 init / tick / disconnect / remove / chat 事件
+├── CoreRuntime.java                        # 启停门禁、注册表清理与僵尸 Context 定时扫描
 └── api/
     ├── CoreAPI.java                        # 统一 Facade
     ├── context/
     │   ├── BotContext.java                 # 并发 attachments、清理钩子、断开后释放 Bot 引用
-    │   ├── BotContextAttachment.java        # 生命周期 attachment 接口
+    │   ├── BotContextAttachment.java        # 带 Context 参数的生命周期 attachment 接口
+    │   ├── DisposableAttachment.java        # dispose/close 生命周期附件
     │   └── BotContextManager.java           # Bot -> Context 并发单例映射与离线清理
     ├── command/
     │   ├── ISubCommand.java                # 原始 String[] 参数兼容接口
     │   ├── TypedSubCommand.java             # Java 25 typed 参数子命令接口
     │   ├── CommandArgument.java             # sealed Positional / Option record
     │   ├── CommandInvocation.java           # 不可变命令参数记录
-    │   └── CommandManager.java              # 并发注册、switch pattern dispatch、内置 #ping
+    │   ├── CommandSource.java               # console / chat / internal 来源权限
+    │   └── CommandManager.java              # 并发注册、长度限制、来源校验、内置 #ping
     ├── event/
     │   └── EventBus.java                    # Tick listener 快照，热路径不创建 iterator
     └── math/
@@ -74,6 +77,9 @@ bot.rotationControl().lookTo(rotationScratch.yaw(), rotationScratch.pitch());
 CoreAPI.registerCommand(new TypedSubCommand() {
     @Override public String getName() { return "follow"; }
     @Override public String getDescription() { return "Look at an online player."; }
+    @Override public boolean canExecute(CommandSource source) {
+        return source == CommandSource.IN_GAME_CHAT;
+    }
 
     @Override
     public void execute(BotContext ctx, CommandInvocation invocation) {
@@ -101,12 +107,15 @@ CoreAPI.registerCommand(new TypedSubCommand() {
 });
 ```
 
-旧式 `ISubCommand.execute(BotContext, String[])` 仍受支持；它接收参数原文，不含命令名。
+旧式 `ISubCommand.execute(BotContext, String[])` 仍受支持；它接收参数原文，不含命令名。命令输入会先 trim，
+以任意连续空白切分，且原始长度限制为 512 个 UTF-16 字符。命令名使用 `Locale.ROOT` 规范化，不区分大小写。
+`ISubCommand.canExecute(CommandSource)` 默认拒绝 `IN_GAME_CHAT`；需要响应聊天的命令必须显式授权。
+内置 `#ping` 已显式允许聊天来源。`CoreAPI` 在插件 `onEnable` 前及 `onDisable` 后会抛出明确的 `IllegalStateException`。
 
 ## 生命周期附件
 
 Context 被移除、清空，或 attachment 被替换/单独移除时，会调用清理钩子。attachment 可实现
-`BotContextAttachment` 或 `AutoCloseable`：
+`BotContextAttachment`、`DisposableAttachment` 或 `AutoCloseable`：
 
 ```java
 final class FollowState implements BotContextAttachment {
@@ -119,7 +128,7 @@ final class FollowState implements BotContextAttachment {
 
 SoulFire 2.10.10 的真实事件名为 `BotDisconnectedEvent` 与 `BotConnectionRemovedEvent`；
 sf-core 在两种事件中幂等清理。Tick 还检查 `BotConnection.isDisconnecting()`，因为该版本没有
-通用的 `isConnected()` getter。`BotContext.close()` 运行所有 attachment 钩子并清空映射；
+通用的 `isConnected()` getter。`BotContext.close()` 运行所有 attachment 钩子并清空附件表；
 完成后它会清空自身的 BotConnection 强引用，降低暂存 Context 间接持有 `Minecraft`、`LocalPlayer`
 或 `ClientLevel` 的风险。
 
@@ -139,8 +148,9 @@ CoreAPI.registerTickListener(ctx -> {
 ```
 
 监听器使用 `CopyOnWriteArrayList` 管理动态注册；注册/注销时重建 volatile 数组快照。每 Bot Tick
-只读取并遍历数组，不分配 `CopyOnWriteArrayList` iterator。每个回调独立捕获 `Throwable` 并记录 Bot 名，
-单个插件故障不会中断其他 listener。
+只读取并遍历数组，不分配 `CopyOnWriteArrayList` iterator。连接、LocalPlayer 或 ClientLevel 尚未就绪时不分发。
+每个 listener 单独统计连续异常；成功后计数清零，连续失败超过 10 次后熔断并仅告警一次。独立 daemon 扫描器
+每 30 秒清理断线/已关闭的 Context，不占用 Bot Tick 线程；`onDisable` 停止扫描器、清空 listener/命令注册表并关闭全部 Context。
 
 ## 严格实体有效性
 
