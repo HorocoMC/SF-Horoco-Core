@@ -25,7 +25,7 @@ public final class CombatController {
         var targetName = state.targetName();
         Player target = EntityFinder.findOnlinePlayerOrNull(player, targetName);
         if (target == null || target == player) {
-            MovementHelper.clearInput(bot, player);
+            MovementHelper.clearInput(bot);
             if (state.incrementTargetLostTicks() >= MAX_TARGET_LOST_TICKS) {
                 state.stopBehavior();
             }
@@ -73,38 +73,38 @@ public final class CombatController {
 
         // Food use owns the main hand: keep positioning, but never issue a sword attack this tick.
         if (state.isEatingNow()) {
-            MovementHelper.clearInput(bot, player);
+            MovementHelper.clearInput(bot);
             return;
         }
 
         var minecraft = bot.minecraft();
         if (minecraft == null || minecraft.gameMode == null
             || player.getAttackStrengthScale(0.0F) < 0.95F) {
-            MovementHelper.clearInput(bot, player);
+            MovementHelper.clearInput(bot);
             return;
         }
 
         if (state.autoCriticals()) {
             if (player.onGround()) {
                 if (distanceSquared <= 16.0D) {
-                    MovementHelper.setInput(bot, player, false, false, false, false, true, false, false);
+                    MovementHelper.setInput(bot, false, false, false, false, true, false, false);
                 } else {
-                    MovementHelper.clearInput(bot, player);
+                    MovementHelper.clearInput(bot);
                 }
                 return;
             }
             if (player.fallDistance <= 0.0F) {
-                MovementHelper.clearInput(bot, player);
+                MovementHelper.clearInput(bot);
                 return;
             }
         }
 
         if (aimErrorSquared >= MAX_AIM_ERROR_SQUARED || (state.autoCriticals() && player.onGround())) {
-            MovementHelper.clearInput(bot, player);
+            MovementHelper.clearInput(bot);
             return;
         }
 
         BotAttackSupport.tryAttack(bot, target, player.isSprinting());
-        MovementHelper.clearInput(bot, player);
+        MovementHelper.clearInput(bot);
     }
 }

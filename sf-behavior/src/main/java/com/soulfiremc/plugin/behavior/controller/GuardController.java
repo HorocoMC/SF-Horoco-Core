@@ -25,7 +25,7 @@ public final class GuardController {
         Player protectedPlayer = EntityFinder.findOnlinePlayerOrNull(player, targetName);
         if (protectedPlayer == null || protectedPlayer == player) {
             state.setGuardThreatEntityId(-1);
-            MovementHelper.clearInput(bot, player);
+            MovementHelper.clearInput(bot);
             if (state.incrementTargetLostTicks() >= MAX_TARGET_LOST_TICKS) {
                 state.stopBehavior();
             }
@@ -34,7 +34,7 @@ public final class GuardController {
         state.resetTargetLostTicks();
 
         if (!(player.level() instanceof ClientLevel level)) {
-            MovementHelper.clearInput(bot, player);
+            MovementHelper.clearInput(bot);
             return;
         }
 
@@ -74,7 +74,7 @@ public final class GuardController {
         MovementHelper.faceToward(
             player, protectedPlayer.getX(), protectedPlayer.getEyeY(), protectedPlayer.getZ(), state.rotationScratch());
         if (followDistanceSquared <= FOLLOW_STOP_DISTANCE * FOLLOW_STOP_DISTANCE) {
-            MovementHelper.clearInput(bot, player);
+            MovementHelper.clearInput(bot);
             return;
         }
 

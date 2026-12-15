@@ -133,7 +133,7 @@ public final class BehaviorPlugin extends ExternalPlugin {
         }
 
         if (state.consumeInputResetRequest()) {
-            MovementHelper.clearInput(bot, player);
+            MovementHelper.clearInput(bot);
         }
 
         var totemAction = AutoTotemController.tick(bot, state, player);
@@ -153,7 +153,7 @@ public final class BehaviorPlugin extends ExternalPlugin {
 
         // Also handle one-shot reset requests created by a controller that completed this tick.
         if (state.consumeInputResetRequest()) {
-            MovementHelper.clearInput(bot, player);
+            MovementHelper.clearInput(bot);
         }
     }
 
@@ -167,7 +167,7 @@ public final class BehaviorPlugin extends ExternalPlugin {
             LocalPlayer player = minecraft == null ? null : minecraft.player;
             if (player != null) {
                 AutoEatController.stop(bot, state, player);
-                MovementHelper.clearInput(bot, player);
+                MovementHelper.clearInput(bot);
             }
             state.stopBehavior();
         } catch (IllegalStateException ignored) {

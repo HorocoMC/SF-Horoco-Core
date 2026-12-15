@@ -18,7 +18,7 @@ public final class FollowController {
         var targetName = state.targetName();
         Player target = EntityFinder.findOnlinePlayerOrNull(player, targetName);
         if (target == null || target == player) {
-            MovementHelper.clearInput(bot, player);
+            MovementHelper.clearInput(bot);
             if (state.incrementTargetLostTicks() >= MAX_TARGET_LOST_TICKS) {
                 state.stopBehavior();
             }
@@ -32,7 +32,7 @@ public final class FollowController {
             player, target.getX(), target.getEyeY(), target.getZ(), state.rotationScratch());
 
         if (distanceSquared <= stopDistance * stopDistance) {
-            MovementHelper.clearInput(bot, player);
+            MovementHelper.clearInput(bot);
             return;
         }
 
