@@ -1,7 +1,5 @@
-// Force Loom to register the core's namedElements variant before this project resolves it.
-evaluationDependsOn(':sf-core')
-
 dependencies {
-    // Compile against the core's named (unremapped) API without bundling sf-core into this plugin JAR.
-    compileOnly project(path: ':sf-core', configuration: 'namedElements')
+    // Both plugins use Loom's no-remap configuration for Minecraft 26.3; compile against the
+    // core's regular Java API variant without bundling sf-core into this plugin JAR.
+    compileOnly project(':sf-core')
 }

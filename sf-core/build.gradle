@@ -1,4 +1,1 @@
-// The shared Java 25, Minecraft, Loader, and SoulFire configuration lives in the root build.gradle.
-// Apply Loom locally as well so this project's namedElements variant is always registered.
-apply plugin: 'java-library'
-apply plugin: 'net.fabricmc.fabric-loom'
+// The shared Java 25, Minecraft, Loader, SoulFire, and Loom configuration lives in the root build.gradle.
