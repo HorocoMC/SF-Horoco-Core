@@ -34,6 +34,9 @@ public final class BotContext implements AutoCloseable {
     /** 只保留轻量名字，Bot 下线后仍可安全记录日志。 */
     private final String botName;
 
+    /** Per-Bot action leases, advanced once before each registered Tick listener runs. */
+    private final BotResourceLock resourceLock = new BotResourceLock();
+
     /** 关闭后置空，避免被外部暂存的 Context 间接持有 Minecraft / LocalPlayer / ClientLevel。 */
     private volatile BotConnection connection;
 
@@ -81,6 +84,11 @@ public final class BotContext implements AutoCloseable {
      */
     public String botName() {
         return botName;
+    }
+
+    /** Returns the per-Bot action-resource arbiter. */
+    public BotResourceLock resourceLock() {
+        return resourceLock;
     }
 
     /**
@@ -234,6 +242,7 @@ public final class BotContext implements AutoCloseable {
         try {
             detachAll(snapshot);
         } finally {
+            resourceLock.clear();
             // 即使某个插件清理钩子失败，也确保被外部暂存的 Context 不再钉住 Minecraft 实例。
             connection = null;
         }

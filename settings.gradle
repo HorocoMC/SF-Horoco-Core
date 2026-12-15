@@ -14,4 +14,4 @@ plugins {
 }
 
 rootProject.name = 'soulfire-plugins'
-include 'sf-core', 'sf-behavior'
+include 'sf-core', 'sf-behavior', 'sf-elytra'

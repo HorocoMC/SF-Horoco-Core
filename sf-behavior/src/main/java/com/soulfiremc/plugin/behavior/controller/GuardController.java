@@ -20,12 +20,11 @@ public final class GuardController {
     }
 
     public static void tick(BotContext context, BehaviorState state, LocalPlayer player) {
-        var bot = context.connection();
         var targetName = state.targetName();
         Player protectedPlayer = EntityFinder.findOnlinePlayerOrNull(player, targetName);
         if (protectedPlayer == null || protectedPlayer == player) {
             state.setGuardThreatEntityId(-1);
-            MovementHelper.clearInput(bot);
+            MovementHelper.clearInput(context, state);
             if (state.incrementTargetLostTicks() >= MAX_TARGET_LOST_TICKS) {
                 state.stopBehavior();
             }
@@ -34,7 +33,7 @@ public final class GuardController {
         state.resetTargetLostTicks();
 
         if (!(player.level() instanceof ClientLevel level)) {
-            MovementHelper.clearInput(bot);
+            MovementHelper.clearInput(context, state);
             return;
         }
 
@@ -71,16 +70,15 @@ public final class GuardController {
 
         state.setGuardThreatEntityId(-1);
         var followDistanceSquared = player.distanceToSqr(protectedPlayer);
-        MovementHelper.faceToward(
-            player, protectedPlayer.getX(), protectedPlayer.getEyeY(), protectedPlayer.getZ(), state.rotationScratch());
+        MovementHelper.faceTowardEntity(context, player, protectedPlayer, state.rotationScratch());
         if (followDistanceSquared <= FOLLOW_STOP_DISTANCE * FOLLOW_STOP_DISTANCE) {
-            MovementHelper.clearInput(bot);
+            MovementHelper.clearInput(context, state);
             return;
         }
 
         var sprintDistance = FOLLOW_STOP_DISTANCE + 8.0D;
         MovementHelper.moveForward(
-            bot, player,
+            context, state, player,
             followDistanceSquared > sprintDistance * sprintDistance,
             player.horizontalCollision);
     }

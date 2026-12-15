@@ -64,6 +64,7 @@ jobs:
           ./gradlew --no-daemon clean build --stacktrace --console=plain 2>&1 | tee "$RUNNER_TEMP/gradle-build.log"
           test -f sf-core/build/libs/sf-core.jar
           test -f sf-behavior/build/libs/sf-behavior.jar
+          test -f sf-elytra/build/libs/sf-elytra.jar
 
       - name: Report Gradle failure details
         if: failure() && (steps.upstream.outcome == 'failure' || steps.build.outcome == 'failure')
@@ -106,5 +107,6 @@ jobs:
           path: |
             sf-core/build/libs/sf-core.jar
             sf-behavior/build/libs/sf-behavior.jar
+            sf-elytra/build/libs/sf-elytra.jar
           if-no-files-found: error
           retention-days: 14

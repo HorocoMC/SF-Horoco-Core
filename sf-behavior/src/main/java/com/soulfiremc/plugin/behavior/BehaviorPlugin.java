@@ -17,7 +17,8 @@ import com.soulfiremc.plugin.behavior.controller.MovementHelper;
 import com.soulfiremc.plugin.behavior.state.BehaviorMode;
 import com.soulfiremc.plugin.behavior.state.BehaviorState;
 import com.soulfiremc.plugin.behavior.survival.AutoEatController;
-import com.soulfiremc.plugin.behavior.survival.AutoTotemController;
+import com.soulfiremc.plugin.behavior.survival.AutoShieldController;
+import com.soulfiremc.plugin.behavior.survival.OffhandManager;
 import com.soulfiremc.server.api.ExternalPlugin;
 import com.soulfiremc.server.api.PluginInfo;
 import com.soulfiremc.server.api.ServerContext;
@@ -95,8 +96,11 @@ public final class BehaviorPlugin extends ExternalPlugin {
             if (state == null) {
                 continue;
             }
-            releaseControls(context, state);
-            context.removeAttachment(BehaviorState.class);
+            if (releaseControls(context, state)) {
+                context.removeAttachment(BehaviorState.class);
+            } else {
+                LOGGER.info("Keeping pending behavior restoration state for Bot {}", context.getBotName());
+            }
         }
         LOGGER.info("sf-behavior disabled and detached Bot states");
     }
@@ -133,45 +137,49 @@ public final class BehaviorPlugin extends ExternalPlugin {
         }
 
         if (state.consumeInputResetRequest()) {
-            MovementHelper.clearInput(bot);
+            MovementHelper.clearInput(context, state);
         }
 
-        var totemAction = AutoTotemController.tick(bot, state, player);
-        if (!totemAction) {
-            AutoEatController.tick(bot, state, player);
+        var offhandAction = OffhandManager.tick(context, state, player);
+        if (!offhandAction) {
+            AutoEatController.tick(context, state, player);
         }
+        AutoShieldController.tick(context, state, player);
 
         switch (state.mode()) {
             case IDLE -> {
                 // Survival controllers continue to run while no movement/combat behavior is active.
             }
             case FOLLOW -> FollowController.tick(context, state, player);
-            case GOTO -> GotoController.tick(bot, state, player);
+            case GOTO -> GotoController.tick(context, state, player);
             case ATTACK -> CombatController.tickPlayerTarget(context, state, player);
             case GUARD -> GuardController.tick(context, state, player);
         }
 
         // Also handle one-shot reset requests created by a controller that completed this tick.
         if (state.consumeInputResetRequest()) {
-            MovementHelper.clearInput(bot);
+            MovementHelper.clearInput(context, state);
         }
     }
 
-    private static void releaseControls(BotContext context, BehaviorState state) {
+    private static boolean releaseControls(BotContext context, BehaviorState state) {
         if (context.isClosed()) {
-            return;
+            return false;
         }
         try {
             var bot = context.connection();
             var minecraft = bot.minecraft();
             LocalPlayer player = minecraft == null ? null : minecraft.player;
             if (player != null) {
-                AutoEatController.stop(bot, state, player);
-                MovementHelper.clearInput(bot);
+                AutoShieldController.stopBlocking(context, state, player);
+                AutoEatController.stop(context, state, player);
+                MovementHelper.clearInput(context, state);
             }
             state.stopBehavior();
+            return !state.isEatingNow() && !state.isShieldBlocking();
         } catch (IllegalStateException ignored) {
             // The connection may already have been detached during plugin shutdown.
+            return false;
         }
     }
 }

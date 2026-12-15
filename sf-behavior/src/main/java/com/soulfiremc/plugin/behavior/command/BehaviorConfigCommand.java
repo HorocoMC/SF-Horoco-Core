@@ -14,15 +14,22 @@ public final class BehaviorConfigCommand extends BehaviorCommand {
 
     @Override
     public String getDescription() {
-        return "Configure per-Bot tactics: #bconfig <crit|totem|eat> <on|off>.";
+        return "Configure tactics: #bconfig <crit|totem|eat> <on|off>, or set lowhp/return health thresholds.";
     }
 
     @Override
     protected void execute(BotContext context, List<String> args) {
         if (args.size() != 2) {
-            reply(context, "Usage: #bconfig <crit|totem|eat> <on|off>");
+            reply(context, "Usage: #bconfig <crit|totem|eat> <on|off> | <lowhp|return> <health>");
             return;
         }
+        var setting = args.get(0).toLowerCase(Locale.ROOT);
+        BehaviorState state = state(context);
+        if (setting.equals("return") || setting.equals("lowhp")) {
+            configureHealthThreshold(context, state, setting, args.get(1));
+            return;
+        }
+
         var enabled = switch (args.get(1).toLowerCase(Locale.ROOT)) {
             case "on" -> Boolean.TRUE;
             case "off" -> Boolean.FALSE;
@@ -32,18 +39,45 @@ public final class BehaviorConfigCommand extends BehaviorCommand {
             reply(context, "Value must be on or off.");
             return;
         }
-
-        BehaviorState state = state(context);
-        switch (args.get(0).toLowerCase(Locale.ROOT)) {
+        switch (setting) {
             case "crit" -> state.setAutoCriticals(enabled);
             case "totem" -> state.setAutoTotem(enabled);
             case "eat" -> state.setAutoEat(enabled);
             default -> {
-                reply(context, "Setting must be crit, totem, or eat.");
+                reply(context, "Setting must be crit, totem, eat, lowhp, or return.");
                 return;
             }
         }
-        reply(context, "Behavior setting " + args.get(0).toLowerCase(Locale.ROOT)
-            + " set to " + (enabled ? "on" : "off") + ".");
+        reply(context, "Behavior setting " + setting + " set to " + (enabled ? "on" : "off") + ".");
+    }
+
+    private static void configureHealthThreshold(
+        BotContext context,
+        BehaviorState state,
+        String setting,
+        String rawValue
+    ) {
+        final float health;
+        try {
+            health = Float.parseFloat(rawValue);
+        } catch (NumberFormatException invalidNumber) {
+            reply(context, "Health threshold must be a finite number.");
+            return;
+        }
+        if (!Float.isFinite(health)) {
+            reply(context, "Health threshold must be a finite number.");
+            return;
+        }
+        try {
+            if (setting.equals("return")) {
+                state.setShieldReturnHealthThreshold(health);
+            } else {
+                state.setLowHpTotemThreshold(health);
+            }
+        } catch (IllegalArgumentException invalidThreshold) {
+            reply(context, "Thresholds must satisfy 1 <= lowhp < return <= 100.");
+            return;
+        }
+        reply(context, setting + " threshold set to " + health + " health.");
     }
 }

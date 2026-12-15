@@ -2,6 +2,7 @@ package com.soulfiremc.plugin.behavior.state;
 
 import com.soulfiremc.sfcore.api.context.DisposableAttachment;
 import com.soulfiremc.sfcore.api.math.RotationAngles;
+import net.minecraft.core.BlockPos;
 
 import java.util.Objects;
 
@@ -26,17 +27,32 @@ public final class BehaviorState implements DisposableAttachment {
     private volatile boolean autoCriticals;
     private volatile boolean autoTotem = true;
     private volatile boolean autoEat = true;
+    private volatile float lowHpTotemThreshold = 10.0F;
+    private volatile float shieldReturnHealthThreshold = 14.0F;
     private volatile boolean isEatingNow;
+    private volatile boolean shieldBlocking;
+    private volatile boolean previousShieldUseKeyDown;
+    private volatile int shieldReleaseTicks;
+    private volatile boolean shieldAttackWindowOpen;
+    private volatile int combatStrafeTick;
+    private volatile int movementAttemptTicks;
+    private volatile int sidestepTicks;
+    private volatile double movementSnapshotX;
+    private volatile double movementSnapshotZ;
+    private volatile boolean hasMovementSnapshot;
+    private volatile boolean sidestepLeft;
+    private volatile boolean hazardWarningActive;
     private volatile int previousHotbarSlot = -1;
     private volatile int eatingFoodSlot = -1;
     private volatile int eatingSourceMenuSlot = -1;
     private volatile boolean eatingFoodWasSwapped;
     private volatile boolean previousUseKeyDown;
-    private volatile int totemSwapCooldown;
+    private volatile int offhandSwapCooldown;
     private volatile boolean needsInputReset;
     private volatile boolean disposed;
 
     private final RotationAngles.Mutable rotationScratch = new RotationAngles.Mutable();
+    private final BlockPos.MutableBlockPos blockPositionScratch = new BlockPos.MutableBlockPos();
 
     public BehaviorMode mode() {
         return mode;
@@ -86,8 +102,44 @@ public final class BehaviorState implements DisposableAttachment {
         return autoEat;
     }
 
+    public float lowHpTotemThreshold() {
+        return lowHpTotemThreshold;
+    }
+
+    public float shieldReturnHealthThreshold() {
+        return shieldReturnHealthThreshold;
+    }
+
     public boolean isEatingNow() {
         return isEatingNow;
+    }
+
+    public boolean isShieldBlocking() {
+        return shieldBlocking;
+    }
+
+    public boolean previousShieldUseKeyDown() {
+        return previousShieldUseKeyDown;
+    }
+
+    public int shieldReleaseTicks() {
+        return shieldReleaseTicks;
+    }
+
+    public boolean isShieldAttackWindowOpen() {
+        return shieldAttackWindowOpen;
+    }
+
+    public int combatStrafeTick() {
+        return combatStrafeTick;
+    }
+
+    public int sidestepTicks() {
+        return sidestepTicks;
+    }
+
+    public boolean sidestepLeft() {
+        return sidestepLeft;
     }
 
     public int previousHotbarSlot() {
@@ -110,8 +162,14 @@ public final class BehaviorState implements DisposableAttachment {
         return previousUseKeyDown;
     }
 
+    public int offhandSwapCooldown() {
+        return offhandSwapCooldown;
+    }
+
+    /** @deprecated Use {@link #offhandSwapCooldown()}. */
+    @Deprecated(forRemoval = false)
     public int totemSwapCooldown() {
-        return totemSwapCooldown;
+        return offhandSwapCooldown();
     }
 
     public boolean needsInputReset() {
@@ -125,6 +183,11 @@ public final class BehaviorState implements DisposableAttachment {
     /** Returns the state-owned scratch buffer; do not share it across Bots or threads. */
     public RotationAngles.Mutable rotationScratch() {
         return rotationScratch;
+    }
+
+    /** Reusable Bot-local probe position for hazard checks; only use on this Bot's tick thread. */
+    public BlockPos.MutableBlockPos blockPositionScratch() {
+        return blockPositionScratch;
     }
 
     public synchronized void startFollow(String playerName, double stopDistance) {
@@ -207,6 +270,139 @@ public final class BehaviorState implements DisposableAttachment {
         autoEat = enabled;
     }
 
+    /** Configures the crisis-to-totem and hysteretic return-to-shield health thresholds. */
+    public synchronized void setTotemHealthThresholds(float lowHealth, float shieldReturnHealth) {
+        if (!Float.isFinite(lowHealth) || !Float.isFinite(shieldReturnHealth)
+            || lowHealth < 1.0F || lowHealth > 40.0F
+            || shieldReturnHealth <= lowHealth || shieldReturnHealth > 100.0F) {
+            throw new IllegalArgumentException("health thresholds must satisfy 1 <= low < return <= 100");
+        }
+        lowHpTotemThreshold = lowHealth;
+        shieldReturnHealthThreshold = shieldReturnHealth;
+    }
+
+    /** Configures the shield-return health while preserving the low-health totem threshold. */
+    public synchronized void setShieldReturnHealthThreshold(float health) {
+        if (!Float.isFinite(health) || health <= lowHpTotemThreshold || health > 100.0F) {
+            throw new IllegalArgumentException("shield return health must be above the totem threshold and at most 100");
+        }
+        shieldReturnHealthThreshold = health;
+    }
+
+    public synchronized void setLowHpTotemThreshold(float health) {
+        if (!Float.isFinite(health) || health < 1.0F || health > 40.0F
+            || health >= shieldReturnHealthThreshold) {
+            throw new IllegalArgumentException("totem threshold must be at least 1 and below shield return health");
+        }
+        lowHpTotemThreshold = health;
+    }
+
+    public synchronized void setShieldBlocking(boolean blocking, boolean previousUseKeyDown) {
+        shieldBlocking = blocking;
+        if (blocking) {
+            previousShieldUseKeyDown = previousUseKeyDown;
+        }
+    }
+
+    public synchronized void setShieldReleaseTicks(int ticks) {
+        shieldReleaseTicks = Math.max(0, ticks);
+    }
+
+    /** Consumes one scheduled shield-release tick; true means attacks may proceed this tick. */
+    public synchronized boolean consumeShieldReleaseTick() {
+        if (shieldReleaseTicks <= 0) {
+            return false;
+        }
+        shieldReleaseTicks--;
+        return true;
+    }
+
+    public synchronized void setShieldAttackWindowOpen(boolean open) {
+        shieldAttackWindowOpen = open;
+    }
+
+    /** Consumes the one-tick attack opportunity after an active shield was released. */
+    public synchronized boolean consumeShieldAttackWindow() {
+        if (!shieldAttackWindowOpen) {
+            return false;
+        }
+        shieldAttackWindowOpen = false;
+        return true;
+    }
+
+    /**
+     * Returns a periodic lateral input direction (-1 left, 1 right, 0 neutral) for melee spacing.
+     */
+    public synchronized int nextCombatStrafeDirection() {
+        combatStrafeTick = (combatStrafeTick + 1) & 15;
+        if (combatStrafeTick < 6) {
+            return -1;
+        }
+        if (combatStrafeTick >= 8 && combatStrafeTick < 14) {
+            return 1;
+        }
+        return 0;
+    }
+
+    /**
+     * Tracks a twenty-tick window of attempted movement. Returns -1/1 for a sidestep when stuck,
+     * and zero for ordinary movement. The first window that moves less than 0.15 blocks starts a
+     * twenty-tick alternating sidestep recovery.
+     */
+    public synchronized int updateMovementProgress(double x, double z, boolean attemptingMovement) {
+        if (!attemptingMovement || disposed) {
+            movementAttemptTicks = 0;
+            sidestepTicks = 0;
+            hasMovementSnapshot = false;
+            return 0;
+        }
+        if (sidestepTicks > 0) {
+            sidestepTicks--;
+            return sidestepLeft ? -1 : 1;
+        }
+        if (!hasMovementSnapshot) {
+            movementSnapshotX = x;
+            movementSnapshotZ = z;
+            movementAttemptTicks = 0;
+            hasMovementSnapshot = true;
+            return 0;
+        }
+
+        var dx = x - movementSnapshotX;
+        var dz = z - movementSnapshotZ;
+        if (dx * dx + dz * dz >= 0.15D * 0.15D) {
+            movementSnapshotX = x;
+            movementSnapshotZ = z;
+            movementAttemptTicks = 0;
+            return 0;
+        }
+
+        movementAttemptTicks++;
+        if (movementAttemptTicks < 20) {
+            return 0;
+        }
+
+        movementAttemptTicks = 0;
+        movementSnapshotX = x;
+        movementSnapshotZ = z;
+        sidestepLeft = !sidestepLeft;
+        sidestepTicks = 19;
+        return sidestepLeft ? -1 : 1;
+    }
+
+    /** Returns true only the first tick a hazard is observed; clears when safe again. */
+    public synchronized boolean markMovementHazard(boolean hazardous) {
+        if (!hazardous) {
+            hazardWarningActive = false;
+            return false;
+        }
+        if (hazardWarningActive) {
+            return false;
+        }
+        hazardWarningActive = true;
+        return true;
+    }
+
     /** Starts one food-use session and remembers the previously selected hotbar slot. */
     public synchronized boolean beginEating(int previousSlot, int foodSlot) {
         return beginEating(previousSlot, foodSlot, -1, false, false);
@@ -243,16 +439,28 @@ public final class BehaviorState implements DisposableAttachment {
         return restoreSlot;
     }
 
-    public void setTotemSwapCooldown(int ticks) {
-        totemSwapCooldown = Math.max(0, ticks);
+    public void setOffhandSwapCooldown(int ticks) {
+        offhandSwapCooldown = Math.max(0, ticks);
     }
 
-    /** Decrements the totem swap timer once per Bot tick. */
-    public void tickTotemSwapCooldown() {
-        var current = totemSwapCooldown;
+    /** @deprecated Use {@link #setOffhandSwapCooldown(int)}. */
+    @Deprecated(forRemoval = false)
+    public void setTotemSwapCooldown(int ticks) {
+        setOffhandSwapCooldown(ticks);
+    }
+
+    /** Decrements the offhand swap timer once per Bot tick. */
+    public void tickOffhandSwapCooldown() {
+        var current = offhandSwapCooldown;
         if (current > 0) {
-            totemSwapCooldown = current - 1;
+            offhandSwapCooldown = current - 1;
         }
+    }
+
+    /** @deprecated Use {@link #tickOffhandSwapCooldown()}. */
+    @Deprecated(forRemoval = false)
+    public void tickTotemSwapCooldown() {
+        tickOffhandSwapCooldown();
     }
 
     /** Atomically consumes the one-shot input reset request without allocating a wrapper. */
@@ -275,7 +483,14 @@ public final class BehaviorState implements DisposableAttachment {
         targetLostTicks = 0;
         guardThreatEntityId = -1;
         clearEatingSession();
-        totemSwapCooldown = 0;
+        shieldBlocking = false;
+        shieldReleaseTicks = 0;
+        shieldAttackWindowOpen = false;
+        offhandSwapCooldown = 0;
+        movementAttemptTicks = 0;
+        sidestepTicks = 0;
+        hasMovementSnapshot = false;
+        hazardWarningActive = false;
         needsInputReset = false;
     }
 
