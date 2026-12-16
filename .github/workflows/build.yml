@@ -10,10 +10,15 @@ on:
   workflow_dispatch:
     inputs:
       publish_release_assets:
-        description: Upload the validated plugin JARs to the existing v1.0.0 release
+        description: Upload the validated plugin JARs to an existing GitHub Release
         type: boolean
         required: false
         default: false
+      release_tag:
+        description: Existing release tag to attach the JARs to; its source must match this build
+        type: string
+        required: false
+        default: v1.0.1
 
 permissions:
   contents: read
@@ -259,11 +264,13 @@ jobs:
           retention-days: 7
 
   publish-release-assets:
-    name: Upload plugin JARs to v1.0.0 Release
+    name: Upload plugin JARs to Release
     if: github.event_name == 'workflow_dispatch' && inputs.publish_release_assets
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    env:
+      RELEASE_TAG: ${{ inputs.release_tag }}
     permissions:
       actions: read
       contents: write
@@ -281,16 +288,16 @@ jobs:
           path: ${{ runner.temp }}/release-assets
           merge-multiple: true
 
-      - name: Verify assets match the v1.0.0 source
+      - name: Verify assets match the release source
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_ASSETS_DIR: ${{ runner.temp }}/release-assets
         run: |
           set -euo pipefail
-          git fetch origin refs/tags/v1.0.0:refs/tags/v1.0.0
-          if ! git diff --quiet v1.0.0 HEAD -- . ':(exclude).github/workflows/build.yml'; then
-            echo '::error::Plugin source differs from the v1.0.0 tag; refusing to publish mismatched JARs.'
-            git diff --stat v1.0.0 HEAD -- . ':(exclude).github/workflows/build.yml'
+          git fetch origin "refs/tags/$RELEASE_TAG:refs/tags/$RELEASE_TAG"
+          if ! git diff --quiet "$RELEASE_TAG" HEAD -- . ':(exclude).github/workflows/build.yml'; then
+            echo "::error::Plugin source differs from the $RELEASE_TAG tag; refusing to publish mismatched JARs."
+            git diff --stat "$RELEASE_TAG" HEAD -- . ':(exclude).github/workflows/build.yml'
             exit 1
           fi
           for jar in sf-core sf-behavior sf-elytra sf-swarm sf-ai-agent; do
@@ -300,14 +307,14 @@ jobs:
           done
           (cd "$RELEASE_ASSETS_DIR" && sha256sum sf-core.jar sf-behavior.jar sf-elytra.jar sf-swarm.jar sf-ai-agent.jar > SHA256SUMS)
           cat "$RELEASE_ASSETS_DIR/SHA256SUMS"
-          gh release view v1.0.0 --repo "$GITHUB_REPOSITORY" >/dev/null
+          gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null
 
-      - name: Upload plugin JARs to the v1.0.0 Release
+      - name: Upload plugin JARs to the Release
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_ASSETS_DIR: ${{ runner.temp }}/release-assets
         run: |
-          gh release upload v1.0.0 \
+          gh release upload "$RELEASE_TAG" \
             "$RELEASE_ASSETS_DIR/sf-core.jar" \
             "$RELEASE_ASSETS_DIR/sf-behavior.jar" \
             "$RELEASE_ASSETS_DIR/sf-elytra.jar" \

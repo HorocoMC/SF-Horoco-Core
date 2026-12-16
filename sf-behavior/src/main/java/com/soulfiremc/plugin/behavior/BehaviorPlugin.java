@@ -50,7 +50,7 @@ public final class BehaviorPlugin extends ExternalPlugin {
     public BehaviorPlugin() {
         super(new PluginInfo(
             "sf-behavior",
-            "1.0.0",
+            "1.0.1",
             "Per-Bot follow, navigation, combat, guard, and survival behavior controllers.",
             "SoulFire",
             "AGPL-3.0-only",
