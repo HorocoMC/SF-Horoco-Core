@@ -10,6 +10,7 @@ import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.Executor;
+import java.util.function.BooleanSupplier;
 
 /** Executes validated actions only via the owning Bot queue or the optional plugins' safe APIs. */
 public final class ActionDispatcher {
@@ -24,8 +25,26 @@ public final class ActionDispatcher {
         BotContext context,
         Executor virtualExecutor
     ) {
+        return dispatch(actions, rejected, context, virtualExecutor, () -> true);
+    }
+
+    public static CompletableFuture<List<AiAgentActionResult>> dispatch(
+        List<ValidatedAction> actions,
+        List<AiAgentActionResult> rejected,
+        BotContext context,
+        Executor virtualExecutor,
+        BooleanSupplier serviceActive
+    ) {
         var pending = new ArrayList<CompletableFuture<AiAgentActionResult>>(actions.size());
         for (var action : actions) {
+            if (!serviceActive.getAsBoolean() || context == null || context.isClosed()) {
+                var detail = context == null || context.isClosed()
+                    ? "Bot context closed before action dispatch."
+                    : "AI service closed before action dispatch.";
+                pending.add(CompletableFuture.completedFuture(new AiAgentActionResult(
+                    action.type(), "rejected", detail)));
+                continue;
+            }
             if ("noop".equals(action.type())) {
                 pending.add(CompletableFuture.completedFuture(new AiAgentActionResult(
                     action.type(), "noop", action.reason().isBlank() ? "No game state changed." : action.reason())));
@@ -37,9 +56,11 @@ public final class ActionDispatcher {
                 continue;
             }
             if (OptionalPluginBridge.isBotAction(action.type())) {
-                pending.add(queueBotAction(action, context));
+                pending.add(queueBotAction(action, context, serviceActive));
             } else if (OptionalPluginBridge.isSwarmAction(action.type())) {
-                pending.add(CompletableFuture.supplyAsync(() -> dispatchSwarm(action), virtualExecutor));
+                pending.add(CompletableFuture.supplyAsync(() -> !serviceActive.getAsBoolean() || context.isClosed()
+                    ? new AiAgentActionResult(action.type(), "rejected", "AI service or Bot context closed before swarm dispatch.")
+                    : dispatchSwarm(action), virtualExecutor));
             } else {
                 pending.add(CompletableFuture.completedFuture(new AiAgentActionResult(
                     action.type(), "rejected", "No dispatcher is registered for this action.")));
@@ -57,12 +78,19 @@ public final class ActionDispatcher {
         });
     }
 
-    private static CompletableFuture<AiAgentActionResult> queueBotAction(ValidatedAction action, BotContext context) {
-        if (context.isClosed()) {
+    private static CompletableFuture<AiAgentActionResult> queueBotAction(
+        ValidatedAction action,
+        BotContext context,
+        BooleanSupplier serviceActive
+    ) {
+        if (!serviceActive.getAsBoolean() || context.isClosed()) {
             return CompletableFuture.completedFuture(new AiAgentActionResult(
-                action.type(), "rejected", "Bot context is closed."));
+                action.type(), "rejected", "AI service or Bot context is closed."));
         }
         var accepted = context.enqueueTask(tickContext -> {
+            if (!serviceActive.getAsBoolean() || tickContext.isClosed()) {
+                return;
+            }
             try {
                 OptionalPluginBridge.dispatchBotAction(tickContext, action);
             } catch (ReflectiveOperationException | RuntimeException | LinkageError failure) {

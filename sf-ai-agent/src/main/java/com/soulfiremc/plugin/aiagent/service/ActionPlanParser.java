@@ -8,10 +8,12 @@ import com.soulfiremc.plugin.aiagent.api.AiAgentActionResult;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.regex.Pattern;
 
 /** Tolerant JSON/fence parser with a closed action vocabulary and strict argument bounds. */
 public final class ActionPlanParser {
-    private static final int MAX_ACTIONS = 8;
+    private static final Pattern THINK_BLOCK = Pattern.compile("(?is)<think\\b[^>]*>.*?</think\\s*>");
+    private static final int MAX_ACTIONS = 6;
     private static final int MAX_PLAYER_NAME = 64;
     private static final int MAX_WORLD_XZ = 30_000_000;
     private static final int MAX_WORLD_Y = 30_000;
@@ -67,24 +69,80 @@ public final class ActionPlanParser {
     }
 
     static String stripCodeFences(String raw) {
-        var text = raw.strip();
+        var text = THINK_BLOCK.matcher(raw).replaceAll("").strip();
         if (text.startsWith("```")) {
+            text = text.substring(3).stripLeading();
             var firstLineEnd = text.indexOf('\n');
-            text = firstLineEnd >= 0 ? text.substring(firstLineEnd + 1) : text.substring(3);
+            if (firstLineEnd >= 0 && text.substring(0, firstLineEnd).strip().matches("[A-Za-z0-9_-]*")) {
+                text = text.substring(firstLineEnd + 1);
+            }
             var lastFence = text.lastIndexOf("```");
             if (lastFence >= 0) {
                 text = text.substring(0, lastFence);
             }
             text = text.strip();
         }
-        if (!text.startsWith("{")) {
-            var firstObject = text.indexOf('{');
-            var lastObject = text.lastIndexOf('}');
-            if (firstObject >= 0 && lastObject > firstObject) {
-                text = text.substring(firstObject, lastObject + 1).strip();
+        return extractJsonObject(text);
+    }
+
+    /** Selects the first complete JSON object while respecting braces inside quoted strings. */
+    private static String extractJsonObject(String text) {
+        var candidateStart = -1;
+        var depth = 0;
+        var inString = false;
+        var escaped = false;
+        String fallbackCandidate = null;
+        for (var index = 0; index < text.length(); index++) {
+            var character = text.charAt(index);
+            if (candidateStart < 0) {
+                if (character == '{') {
+                    candidateStart = index;
+                    depth = 1;
+                    inString = false;
+                    escaped = false;
+                }
+                continue;
+            }
+            if (inString) {
+                if (escaped) {
+                    escaped = false;
+                } else if (character == '\\') {
+                    escaped = true;
+                } else if (character == '"') {
+                    inString = false;
+                }
+                continue;
+            }
+            if (character == '"') {
+                inString = true;
+            } else if (character == '{') {
+                depth++;
+            } else if (character == '}') {
+                depth--;
+                if (depth == 0) {
+                    var candidate = text.substring(candidateStart, index + 1);
+                    try {
+                        var parsedCandidate = JsonParser.parseString(candidate);
+                        if (parsedCandidate.isJsonObject()) {
+                            if (isActionPlanObject(parsedCandidate.getAsJsonObject())) {
+                                return candidate;
+                            }
+                            if (fallbackCandidate == null) {
+                                fallbackCandidate = candidate;
+                            }
+                        }
+                    } catch (RuntimeException malformedCandidate) {
+                        // Continue after non-JSON brace groups that were part of surrounding prose.
+                    }
+                    candidateStart = -1;
+                }
             }
         }
-        return text;
+        return fallbackCandidate == null ? text : fallbackCandidate;
+    }
+
+    private static boolean isActionPlanObject(JsonObject object) {
+        return object.has("reply") || object.has("message") || object.has("actions") || object.has("action");
     }
 
     private static List<JsonElement> actionCandidates(JsonObject root) {
@@ -135,7 +193,10 @@ public final class ActionPlanParser {
         }
         var params = object;
         var parameters = object.get("parameters");
-        if (parameters != null && parameters.isJsonObject()) {
+        if (parameters != null) {
+            if (!parameters.isJsonObject()) {
+                throw new IllegalArgumentException("parameters must be an object");
+            }
             params = parameters.getAsJsonObject();
         }
         var type = normalizeType(stringField(object, "type", "action", "name"));

@@ -1,0 +1,272 @@
+package com.soulfiremc.plugin.aiagent.config;
+
+import com.google.gson.Gson;
+import com.google.gson.GsonBuilder;
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import com.soulfiremc.plugin.aiagent.service.AgentContextSnapshot;
+import com.soulfiremc.plugin.aiagent.service.ConversationMemory.ChatMessage;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import java.io.IOException;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.util.List;
+import java.util.Locale;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Semaphore;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+/** Reused OpenAI-compatible HTTP client with global in-flight limiting and one protocol downgrade. */
+final class OpenAiCompatibleClient implements AutoCloseable {
+    private static final Logger LOGGER = LoggerFactory.getLogger(OpenAiCompatibleClient.class);
+    private static final Gson GSON = new GsonBuilder().disableHtmlEscaping().create();
+    private static final int MAX_RESPONSE_LENGTH = 128_000;
+    private static final int ZHIPU_MAX_TOKENS = 1_024;
+    private static final Duration SHUTDOWN_WAIT = Duration.ofSeconds(5);
+    private static final Semaphore IN_FLIGHT_REQUESTS = new Semaphore(2, true);
+
+    private final HttpClient httpClient;
+    private final AtomicBoolean closed = new AtomicBoolean();
+
+    OpenAiCompatibleClient(ExecutorService virtualExecutor) {
+        httpClient = HttpClient.newBuilder()
+            .executor(virtualExecutor)
+            .connectTimeout(Duration.ofSeconds(10))
+            .followRedirects(HttpClient.Redirect.NEVER)
+            .build();
+    }
+
+    ProviderReply complete(
+        AgentConfig config,
+        AgentContextSnapshot context,
+        List<ChatMessage> messages,
+        boolean thinkForThisTurn
+    ) {
+        var acquired = false;
+        try {
+            IN_FLIGHT_REQUESTS.acquire();
+            acquired = true;
+            if (closed.get()) {
+                throw new IllegalStateException("AI provider client is closed");
+            }
+            var response = sendOnce(config, context, messages, true, thinkForThisTurn);
+            if ((response.statusCode() == 400 || response.statusCode() == 422)
+                && rejectsOptionalFields(response.body())) {
+                LOGGER.warn("AI provider rejected optional response_format/thinking fields; retrying once without them");
+                response = sendOnce(config, context, messages, false, false);
+            }
+            if (response.statusCode() < 200 || response.statusCode() >= 300) {
+                throw new IllegalStateException("AI provider returned HTTP status " + response.statusCode());
+            }
+            return extractAssistantMessage(response.body());
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw new CompletionException(new IOException("AI request was interrupted", interrupted));
+        } finally {
+            if (acquired) {
+                IN_FLIGHT_REQUESTS.release();
+            }
+        }
+    }
+
+    private ProviderHttpResponse sendOnce(
+        AgentConfig config,
+        AgentContextSnapshot context,
+        List<ChatMessage> messages,
+        boolean includeOptionalFields,
+        boolean thinkForThisTurn
+    ) {
+        if (closed.get()) {
+            throw new IllegalStateException("AI provider client is closed");
+        }
+        var payload = buildPayload(config, context, messages, includeOptionalFields, thinkForThisTurn);
+        var builder = HttpRequest.newBuilder(URI.create(config.endpoint()))
+            .timeout(Duration.ofSeconds(config.timeoutSeconds()))
+            .header("Content-Type", "application/json")
+            .POST(HttpRequest.BodyPublishers.ofString(GSON.toJson(payload), StandardCharsets.UTF_8));
+        if (!config.apiKey().isBlank()) {
+            builder.header("Authorization", "Bearer " + config.apiKey());
+        }
+        try {
+            var response = httpClient.send(builder.build(), HttpResponse.BodyHandlers.ofInputStream());
+            try (var responseBody = response.body()) {
+                var bodyBytes = responseBody.readNBytes(MAX_RESPONSE_LENGTH + 1);
+                if (bodyBytes.length > MAX_RESPONSE_LENGTH) {
+                    throw new IOException("AI provider response exceeded 128 KB");
+                }
+                return new ProviderHttpResponse(
+                    response.statusCode(), new String(bodyBytes, StandardCharsets.UTF_8));
+            }
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw new CompletionException(new IOException("AI request was interrupted", interrupted));
+        } catch (IOException failure) {
+            throw new CompletionException(new IOException("AI provider request failed", failure));
+        }
+    }
+
+    static JsonObject buildPayload(
+        AgentConfig config,
+        AgentContextSnapshot context,
+        List<ChatMessage> messages,
+        boolean includeOptionalFields,
+        boolean thinkForThisTurn
+    ) {
+        var payload = new JsonObject();
+        payload.addProperty("model", config.model());
+        payload.addProperty("temperature", config.temperature());
+        payload.addProperty("stream", false);
+        var zhipuEndpoint = isZhipuEndpoint(config.endpoint());
+        if (zhipuEndpoint) {
+            payload.addProperty("max_tokens", ZHIPU_MAX_TOKENS);
+        }
+        if (includeOptionalFields) {
+            var format = new JsonObject();
+            format.addProperty("type", "json_object");
+            payload.add("response_format", format);
+            if (zhipuEndpoint) {
+                var thinkingMode = thinkForThisTurn
+                    ? "enabled"
+                    : config.zhipuThinkingDisabled() ? "disabled" : null;
+                if (thinkingMode != null) {
+                    var thinking = new JsonObject();
+                    thinking.addProperty("type", thinkingMode);
+                    payload.add("thinking", thinking);
+                }
+            }
+        }
+
+        var jsonMessages = new JsonArray();
+        addMessage(jsonMessages, "system", context.systemPrompt());
+        for (var message : messages) {
+            addMessage(jsonMessages, message.role(), message.content());
+        }
+        payload.add("messages", jsonMessages);
+        return payload;
+    }
+
+    static boolean rejectsOptionalFields(String body) {
+        if (body == null) {
+            return false;
+        }
+        var lower = body.toLowerCase(Locale.ROOT);
+        return lower.contains("response_format") || lower.contains("json_object") || lower.contains("thinking");
+    }
+
+    static boolean isZhipuEndpoint(String endpoint) {
+        final String host;
+        try {
+            host = URI.create(endpoint).getHost();
+        } catch (IllegalArgumentException malformed) {
+            return false;
+        }
+        if (host == null) {
+            return false;
+        }
+        var normalizedHost = host.toLowerCase(Locale.ROOT);
+        return normalizedHost.equals("bigmodel.cn") || normalizedHost.endsWith(".bigmodel.cn");
+    }
+
+    static ProviderReply extractAssistantMessage(String responseBody) {
+        if (responseBody == null || responseBody.length() > MAX_RESPONSE_LENGTH) {
+            throw new IllegalStateException("AI provider response was empty or exceeded 128 KB");
+        }
+        final JsonElement parsed;
+        try {
+            parsed = JsonParser.parseString(responseBody);
+        } catch (RuntimeException malformed) {
+            throw new IllegalStateException("AI provider returned malformed JSON", malformed);
+        }
+        if (!parsed.isJsonObject()) {
+            throw new IllegalStateException("AI provider response did not contain a JSON object");
+        }
+        var root = parsed.getAsJsonObject();
+        var outputText = root.get("output_text");
+        if (outputText != null && outputText.isJsonPrimitive() && outputText.getAsJsonPrimitive().isString()) {
+            return new ProviderReply(outputText.getAsString(), textValue(root.get("reasoning_content")));
+        }
+        var choices = root.getAsJsonArray("choices");
+        if (choices == null || choices.isEmpty() || !choices.get(0).isJsonObject()) {
+            throw new IllegalStateException("AI provider response did not contain a chat completion");
+        }
+        var message = choices.get(0).getAsJsonObject().getAsJsonObject("message");
+        if (message == null) {
+            throw new IllegalStateException("AI provider response did not contain an assistant message");
+        }
+        var content = message.get("content");
+        if (content == null || content.isJsonNull()) {
+            throw new IllegalStateException("AI provider returned an empty assistant message");
+        }
+        var contentText = textValue(content);
+        if (contentText.isBlank()) {
+            throw new IllegalStateException("AI provider returned an empty assistant message");
+        }
+        return new ProviderReply(contentText, textValue(message.get("reasoning_content")));
+    }
+
+    private static String textValue(JsonElement value) {
+        if (value == null || value.isJsonNull()) {
+            return "";
+        }
+        if (value.isJsonPrimitive() && value.getAsJsonPrimitive().isString()) {
+            return value.getAsString();
+        }
+        if (!value.isJsonArray()) {
+            return "";
+        }
+        var text = new StringBuilder();
+        for (var part : value.getAsJsonArray()) {
+            if (part.isJsonPrimitive() && part.getAsJsonPrimitive().isString()) {
+                text.append(part.getAsString());
+            } else if (part.isJsonObject()) {
+                var itemText = part.getAsJsonObject().get("text");
+                if (itemText != null && itemText.isJsonPrimitive() && itemText.getAsJsonPrimitive().isString()) {
+                    text.append(itemText.getAsString());
+                }
+            }
+        }
+        return text.toString();
+    }
+
+    private static void addMessage(JsonArray messages, String role, String content) {
+        var item = new JsonObject();
+        item.addProperty("role", role);
+        item.addProperty("content", content);
+        messages.add(item);
+    }
+
+    @Override
+    public void close() {
+        if (!closed.compareAndSet(false, true)) {
+            return;
+        }
+        httpClient.shutdown();
+        try {
+            if (!httpClient.awaitTermination(SHUTDOWN_WAIT)) {
+                httpClient.shutdownNow();
+            }
+        } catch (InterruptedException interrupted) {
+            httpClient.shutdownNow();
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    private record ProviderHttpResponse(int statusCode, String body) {
+    }
+
+    record ProviderReply(String content, String reasoningContent) {
+        ProviderReply {
+            content = content == null ? "" : content;
+            reasoningContent = reasoningContent == null ? "" : reasoningContent;
+        }
+    }
+}

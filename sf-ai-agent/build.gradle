@@ -1,4 +1,7 @@
 dependencies {
+    compileOnly 'org.jetbrains:annotations:24.1.0'
+    testCompileOnly 'org.jetbrains:annotations:24.1.0'
+
     compileOnly project(path: ':sf-core', configuration: 'namedElements')
     compileOnly project(path: ':sf-behavior', configuration: 'namedElements')
     compileOnly project(path: ':sf-elytra', configuration: 'namedElements')

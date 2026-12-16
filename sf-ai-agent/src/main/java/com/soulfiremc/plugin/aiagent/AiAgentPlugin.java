@@ -55,8 +55,10 @@ public final class AiAgentPlugin extends ExternalPlugin {
             commands = registeredCommands;
             LOGGER.info("sf-ai-agent enabled with #ai and #aiconfig; game-chat trigger is opt-in");
         } catch (RuntimeException | Error failure) {
-            for (var index = 0; index < registered; index++) {
-                CoreAPI.unregisterCommand(registeredCommands[index].getName());
+            if (CoreAPI.isEnabled()) {
+                for (var index = 0; index < registered; index++) {
+                    CoreAPI.unregisterCommand(registeredCommands[index].getName());
+                }
             }
             if (installed) {
                 AiAgentAPI.uninstall(created);

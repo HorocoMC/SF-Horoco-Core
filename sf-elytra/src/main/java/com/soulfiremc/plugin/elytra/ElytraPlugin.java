@@ -31,6 +31,7 @@ public final class ElytraPlugin extends ExternalPlugin {
         new ElytraConfigCommand()
     };
     private final EventBus.BotTickCallback tickListener = this::onBotTick;
+    private volatile boolean active;
 
     public ElytraPlugin() {
         super(new PluginInfo(
@@ -50,6 +51,7 @@ public final class ElytraPlugin extends ExternalPlugin {
         }
 
         var registeredCommands = 0;
+        active = true;
         try {
             for (var command : commands) {
                 CoreAPI.registerCommand(command);
@@ -58,8 +60,12 @@ public final class ElytraPlugin extends ExternalPlugin {
             CoreAPI.registerTickListener(tickListener);
             LOGGER.info("sf-elytra enabled with {} commands", registeredCommands);
         } catch (RuntimeException | Error failure) {
-            for (var index = 0; index < registeredCommands; index++) {
-                CoreAPI.unregisterCommand(commands[index].getName());
+            active = false;
+            if (CoreAPI.isEnabled()) {
+                CoreAPI.unregisterTickListener(tickListener);
+                for (var index = 0; index < registeredCommands; index++) {
+                    CoreAPI.unregisterCommand(commands[index].getName());
+                }
             }
             throw failure;
         }
@@ -67,6 +73,7 @@ public final class ElytraPlugin extends ExternalPlugin {
 
     @Override
     public void onDisable() {
+        active = false;
         if (!CoreAPI.isEnabled()) {
             return;
         }
@@ -75,31 +82,40 @@ public final class ElytraPlugin extends ExternalPlugin {
             CoreAPI.unregisterCommand(command.getName());
         }
 
-        var contexts = CoreAPI.botContextManager().allContexts();
-        for (var context : contexts) {
-            ElytraState state = context.getAttachmentOrNull(ElytraState.class);
-            if (state == null) {
-                continue;
-            }
-            try {
-                var bot = context.connection();
-                var minecraft = bot.minecraft();
-                LocalPlayer player = minecraft == null ? null : minecraft.player;
-                var fullyRestored = ElytraController.shutdown(context, state, player);
-                if (fullyRestored && !state.rescueActive()) {
-                    context.removeAttachment(ElytraState.class);
-                } else {
-                    LOGGER.info("Keeping pending Elytra restoration state for Bot {}", context.getBotName());
-                }
-            } catch (IllegalStateException closing) {
-                // BotContext shutdown clears the state attachment after the connection is detached.
+        for (var context : CoreAPI.botContextManager().allContexts()) {
+            if (!context.enqueueTask(ElytraPlugin::shutdownStateOnTick)) {
+                LOGGER.debug("Bot {} is closing; its ElytraState will be disposed with the context", context.getBotName());
             }
         }
-        LOGGER.info("sf-elytra disabled");
+        LOGGER.info("sf-elytra disabled; queued Bot-thread flight and inventory restoration");
+    }
+
+    private static void shutdownStateOnTick(BotContext context) {
+        if (context == null || context.isClosed()) {
+            return;
+        }
+        var state = context.getAttachmentOrNull(ElytraState.class);
+        if (state == null) {
+            return;
+        }
+        final boolean fullyRestored;
+        try {
+            var bot = context.connection();
+            var minecraft = bot.minecraft();
+            LocalPlayer player = minecraft == null ? null : minecraft.player;
+            fullyRestored = ElytraController.shutdown(context, state, player);
+        } catch (IllegalStateException closing) {
+            return;
+        }
+        if (fullyRestored) {
+            context.removeAttachment(ElytraState.class);
+        } else if (!context.enqueueTask(ElytraPlugin::shutdownStateOnTick)) {
+            LOGGER.debug("Bot {} closed while Elytra restoration was pending", context.getBotName());
+        }
     }
 
     private void onBotTick(BotContext context) {
-        if (!CoreAPI.isEnabled() || context.isClosed()) {
+        if (!active || !CoreAPI.isEnabled() || context.isClosed()) {
             return;
         }
 

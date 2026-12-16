@@ -122,17 +122,19 @@ Auto-eat filters harmful food and restores the prior hotbar/inventory arrangemen
 
 ## AI agent plugin
 
-`sf-ai-agent` uses Java 25 `HttpClient`, virtual threads, and Gson to talk to OpenAI-compatible chat-completion endpoints. It builds a fresh, tick-captured world/plugin context for each request, keeps up to six turns per Bot, parses JSON (including fenced JSON), validates every proposed action, and dispatches companion actions through their safe APIs or Bot tick queues. Optional behavior, Elytra, and swarm APIs are late-bound, so any of those plugins may be absent.
+`sf-ai-agent` uses Java 25 `HttpClient`, virtual threads, and Gson to talk to OpenAI-compatible chat-completion endpoints. It captures world/player state on the Bot tick thread (nearest 15 players), keeps up to six turns per Bot, parses JSON (including `<think>` blocks, fenced JSON, and surrounding prose), validates every proposed action, and dispatches companion actions through their safe APIs or Bot tick queues. At most two model requests run concurrently; duplicate sender/message chat triggers are globally suppressed for 2.5 seconds. Optional behavior, Elytra, and swarm APIs are late-bound, so any of those plugins may be absent.
 
 | Command | Purpose |
 | --- | --- |
-| `#ai <question>` | Ask the AI agent for an answer or a validated action |
+| `#ai [--think] <question>` | Ask the AI agent for an answer or a validated action; `--think` enables reasoning for this request only |
 | `#ai clear` | Clear that Bot's six-turn memory and history entries |
 | `#aiconfig status` | Show provider settings; the API key is masked |
 | `#aiconfig preset <openai|openrouter|groq|ollama|zhipu>` | Select an OpenAI-compatible provider preset; Zhipu uses `https://open.bigmodel.cn/api/paas/v4/chat/completions` and `glm-4.7-flash` |
 | `#aiconfig <provider|endpoint|model|key|temperature|timeout> <value>` | Configure the provider; use `key clear` to remove a key |
 | `#aiconfig zhipu-thinking-disabled <on|off>` | Toggle Zhipu's explicit `thinking: {"type":"disabled"}` request option (on by default for `bigmodel.cn`) |
 | `#aiconfig <chat|whitelist|wakeword|cooldown> <value>` | Configure opt-in game-chat triggering |
+
+The Zhipu preset uses `https://open.bigmodel.cn/api/paas/v4/chat/completions`, model `glm-4.7-flash`, temperature `0.1`, and `max_tokens: 1024`; thinking is disabled by default. `#ai --think <question>` (or `AiAgentAPI.askAsync(context, prompt, true)`) opts into thinking for one request without changing the saved default. If a provider rejects `response_format` or `thinking`, the client retries once without those optional fields. The public API exposes a masked config snapshot and up to 30 recent executions, including provider reasoning.
 
 Configuration is persisted in `config/sf-ai-agent.json`. The file contains the configured API key in plaintext so the agent can authenticate after restart; restrict access to it. `#aiconfig status` and the public API snapshot reveal only the first and last four key characters (short keys are fully masked).
 

@@ -88,20 +88,21 @@ final class AiAgentConfigStore {
         }
         var normalized = name.strip().toLowerCase(Locale.ROOT);
         var preset = switch (normalized) {
-            case "openai" -> new ProviderPreset("openai", "https://api.openai.com/v1/chat/completions", "gpt-4o-mini");
+            case "openai" -> new ProviderPreset("openai", "https://api.openai.com/v1/chat/completions", "gpt-4o-mini", null);
             case "openrouter" -> new ProviderPreset(
-                "openrouter", "https://openrouter.ai/api/v1/chat/completions", "openai/gpt-4o-mini");
+                "openrouter", "https://openrouter.ai/api/v1/chat/completions", "openai/gpt-4o-mini", null);
             case "groq" -> new ProviderPreset(
-                "groq", "https://api.groq.com/openai/v1/chat/completions", "llama-3.3-70b-versatile");
+                "groq", "https://api.groq.com/openai/v1/chat/completions", "llama-3.3-70b-versatile", null);
             case "ollama" -> new ProviderPreset(
-                "ollama", "http://localhost:11434/v1/chat/completions", "llama3.2");
+                "ollama", "http://localhost:11434/v1/chat/completions", "llama3.2", null);
             case "zhipu" -> new ProviderPreset(
-                "zhipu", "https://open.bigmodel.cn/api/paas/v4/chat/completions", "glm-4.7-flash");
+                "zhipu", "https://open.bigmodel.cn/api/paas/v4/chat/completions", "glm-4.7-flash", 0.1D);
             default -> throw new IllegalArgumentException("Unknown provider preset. Choose openai, openrouter, groq, ollama, or zhipu.");
         };
         var old = current;
         var next = new AgentConfig(
-            preset.provider(), preset.endpoint(), preset.model(), old.apiKey(), old.temperature(),
+            preset.provider(), preset.endpoint(), preset.model(), old.apiKey(),
+            preset.temperature() == null ? old.temperature() : preset.temperature(),
             old.timeoutSeconds(), old.chatTriggerEnabled(), old.senderWhitelist(), old.wakeWord(), old.cooldownSeconds(),
             old.zhipuThinkingDisabled());
         validate(next);
@@ -342,6 +343,6 @@ final class AiAgentConfigStore {
         return List.copyOf(result);
     }
 
-    private record ProviderPreset(String provider, String endpoint, String model) {
+    private record ProviderPreset(String provider, String endpoint, String model, Double temperature) {
     }
 }

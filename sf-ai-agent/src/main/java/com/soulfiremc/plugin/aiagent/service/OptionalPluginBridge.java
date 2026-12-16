@@ -90,32 +90,154 @@ final class OptionalPluginBridge {
         }
         try {
             var tree = invokeStatic(SWARM_API, "treeSnapshot", new Class<?>[0]);
-            var summary = new StringBuilder()
+            var tiersValue = call(tree, "tiers");
+            var tiers = tiersValue instanceof Iterable<?> iterable ? iterable : List.of();
+            var lastTier = 0;
+            Object soldierTier = null;
+            for (var tier : tiers) {
+                var tierNumber = integerValue(call(tier, "tier"));
+                if (tierNumber >= lastTier) {
+                    lastTier = tierNumber;
+                    soldierTier = tier;
+                }
+            }
+
+            var summary = new StringBuilder(1_024)
                 .append("active=").append(call(tree, "active"))
                 .append(", commander=").append(stringValue(call(tree, "commanderName")))
                 .append(", shape=").append(call(tree, "formationShape"));
-            var tiers = call(tree, "tiers");
-            if (tiers instanceof Iterable<?> iterable) {
-                var tierIndex = 0;
-                summary.append(", tiers=[");
-                for (var tier : iterable) {
-                    if (tierIndex++ > 0) {
-                        summary.append("; ");
-                    }
-                    if (tierIndex > 12) {
-                        summary.append("…");
-                        break;
-                    }
-                    summary.append(call(tier, "tier")).append(':').append(stringValue(call(tier, "title")))
-                        .append(" ").append(call(tier, "onlineMemberCount"))
-                        .append('/').append(call(tier, "configuredTargetSize"));
+            var commanderName = stringValue(call(tree, "commanderName"));
+            summary.append(", leaders=[commander ").append(commanderName);
+            var tierIndex = 0;
+            var shownLeaderTiers = 0;
+            var omittedLeaderTiers = 0;
+            for (var tier : tiers) {
+                if (integerValue(call(tier, "tier")) >= lastTier) {
+                    continue;
                 }
-                summary.append(']');
+                tierIndex++;
+                if (shownLeaderTiers >= 8) {
+                    omittedLeaderTiers++;
+                    continue;
+                }
+                var names = call(tier, "memberNames");
+                summary.append("; tier ").append(call(tier, "tier"))
+                    .append(' ').append(stringValue(call(tier, "title")))
+                    .append('=').append(call(tier, "onlineMemberCount"))
+                    .append('/').append(call(tier, "configuredTargetSize"))
+                    .append(" names=");
+                appendNames(summary, names, 6);
+                shownLeaderTiers++;
             }
-            return summary.toString();
+            if (omittedLeaderTiers > 0) {
+                summary.append("; +").append(omittedLeaderTiers).append(" leader tiers");
+            }
+            summary.append(']');
+
+            if (soldierTier != null) {
+                var soldierNames = call(soldierTier, "memberNames");
+                var soldierCount = integerValue(call(soldierTier, "onlineMemberCount"));
+                summary.append(", soldiers=").append(soldierCount);
+                if (soldierCount <= 10) {
+                    summary.append(" names=");
+                    appendNames(summary, soldierNames, 10);
+                } else {
+                    var countsByLeader = soldierCountsByLeader(
+                        call(tree, "members"), soldierNames, lastTier, commanderName);
+                    summary.append(" (per leader: ");
+                    var countIndex = 0;
+                    for (var entry : countsByLeader.entrySet()) {
+                        if (countIndex >= 12) {
+                            summary.append(", +").append(countsByLeader.size() - countIndex).append(" more");
+                            break;
+                        }
+                        if (countIndex++ > 0) {
+                            summary.append(", ");
+                        }
+                        summary.append(entry.getKey()).append('=').append(entry.getValue());
+                    }
+                    if (countsByLeader.isEmpty()) {
+                        summary.append("assigned leaders unavailable");
+                    }
+                    summary.append(')');
+                }
+            }
+            if (tierIndex == 0 && lastTier > 0) {
+                summary.append(", no subordinate tiers configured");
+            }
+            return truncateSummary(summary.toString());
         } catch (ReflectiveOperationException | LinkageError | RuntimeException failure) {
             return "installed; swarm snapshot unavailable";
         }
+    }
+
+    private static java.util.Map<String, Integer> soldierCountsByLeader(
+        Object membersValue,
+        Object soldierNamesValue,
+        int deepestTier,
+        String commanderName
+    ) throws ReflectiveOperationException {
+        var parentsByMember = new java.util.HashMap<String, String>();
+        var leaderNames = new java.util.HashMap<String, String>();
+        var counts = new java.util.LinkedHashMap<String, Integer>();
+        if (!commanderName.isBlank()) {
+            leaderNames.put(commanderName.toLowerCase(Locale.ROOT), commanderName);
+        }
+        if (membersValue instanceof Iterable<?> members) {
+            for (var member : members) {
+                var name = stringValue(call(member, "botName"));
+                var normalizedName = name.toLowerCase(Locale.ROOT);
+                var tier = integerValue(call(member, "tier"));
+                parentsByMember.put(normalizedName, stringValue(call(member, "parentName")));
+                if (tier < deepestTier && !name.isBlank()) {
+                    leaderNames.putIfAbsent(normalizedName, name);
+                }
+            }
+        }
+        if (soldierNamesValue instanceof Iterable<?> names) {
+            for (var value : names) {
+                var name = stringValue(value);
+                var parent = parentsByMember.get(name.toLowerCase(Locale.ROOT));
+                var normalizedParent = parent == null ? "" : parent.toLowerCase(Locale.ROOT);
+                var leader = leaderNames.get(normalizedParent);
+                if (leader != null) {
+                    counts.merge(leader, 1, Integer::sum);
+                } else {
+                    counts.merge("unassigned", 1, Integer::sum);
+                }
+            }
+        }
+        return counts;
+    }
+
+    private static String truncateSummary(String summary) {
+        return summary.length() <= 900 ? summary : summary.substring(0, 897) + "...";
+    }
+
+    private static void appendNames(StringBuilder output, Object namesValue, int limit) {
+        output.append('[');
+        if (namesValue instanceof Iterable<?> names) {
+            var count = 0;
+            for (var value : names) {
+                if (count > 0) {
+                    output.append(", ");
+                }
+                if (count >= limit) {
+                    output.append("…");
+                    break;
+                }
+                output.append(stringValue(value));
+                count++;
+            }
+        }
+        output.append(']');
+    }
+
+    private static int integerValue(Object value) {
+        if (value instanceof Number number) {
+            return number.intValue();
+        }
+        return Integer.parseInt(String.valueOf(value));
     }
 
     static void dispatchBotAction(BotContext context, ValidatedAction action) throws ReflectiveOperationException {
