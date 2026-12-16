@@ -1,0 +1,122 @@
+package com.soulfiremc.plugin.swarm.formation;
+
+import com.soulfiremc.plugin.swarm.state.FormationShape;
+import com.soulfiremc.plugin.swarm.state.SwarmTierDefinition;
+import org.junit.jupiter.api.Test;
+
+import java.util.List;
+import java.util.Map;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class SwarmTreeCompilerTest {
+    private static final SwarmTreeCompiler COMPILER = new SwarmTreeCompiler();
+
+    @Test
+    void compilesArbitraryTiersInStableNameOrder() {
+        var tiers = List.of(
+            new SwarmTierDefinition(1, "Captain", 2, List.of()),
+            new SwarmTierDefinition(2, "Sergeant", 2, List.of()),
+            new SwarmTierDefinition(3, "Member", SwarmTierDefinition.UNBOUNDED, List.of()));
+        var first = compile(tiers, Map.of(), List.of("Zulu", "Bravo", "Echo", "Charlie", "Alpha", "Delta"), 1L);
+        var reordered = compile(tiers, Map.of(), List.of("Alpha", "Delta", "Charlie", "Echo", "Bravo", "Zulu"), 2L);
+
+        assertEquals(first.members(), reordered.members());
+        assertEquals(List.of("Alpha", "Bravo"), first.tiers().get(0).members());
+        assertEquals(List.of("Charlie", "Delta"), first.tiers().get(1).members());
+        assertEquals(List.of("Echo", "Zulu"), first.tiers().get(2).members());
+        assertEquals("Captain", first.membersByNormalizedName().get("alpha").title());
+        assertEquals(2, first.membersByNormalizedName().get("charlie").tier());
+        assertEquals("Alpha", first.membersByNormalizedName().get("charlie").parentName());
+        assertEquals(3, first.membersByNormalizedName().get("echo").tier());
+        assertEquals("Charlie", first.membersByNormalizedName().get("echo").parentName());
+    }
+
+    @Test
+    void explicitParentOverridesAreAppliedAndTierRulesAreValidated() {
+        var tiers = List.of(
+            new SwarmTierDefinition(1, "Leader", 2, List.of()),
+            new SwarmTierDefinition(2, "Member", SwarmTierDefinition.UNBOUNDED, List.of()));
+        var tree = compile(tiers, Map.of("charlie", "bravo"), List.of("Alpha", "Bravo", "Charlie"), 1L);
+
+        assertEquals("Bravo", tree.membersByNormalizedName().get("charlie").parentName());
+        assertNull(COMPILER.validateParentOverride("Charlie", "Bravo", tree, Map.of()));
+        assertTrue(COMPILER.validateParentOverride("Charlie", "Charlie", tree, Map.of()).contains("own parent"));
+        assertTrue(COMPILER.validateParentOverride("Alpha", "Charlie", tree, Map.of()).contains("higher tier"));
+        assertTrue(COMPILER.validateParentOverride(
+            "Charlie", "Alpha", tree, Map.of("alpha", "charlie")).contains("cycle"));
+    }
+
+    @Test
+    void invalidSelfCyclesAndDownwardOverridesAreIgnoredDuringTreeConstruction() {
+        var tiers = List.of(
+            new SwarmTierDefinition(1, "Leader", 1, List.of()),
+            new SwarmTierDefinition(2, "Member", SwarmTierDefinition.UNBOUNDED, List.of()));
+        var overrides = Map.of(
+            "alpha", "bravo",
+            "bravo", "alpha",
+            "charlie", "charlie");
+        var tree = compile(tiers, overrides, List.of("Alpha", "Bravo", "Charlie"), 1L);
+
+        assertEquals(1, tree.membersByNormalizedName().get("alpha").tier());
+        assertEquals("Alpha", tree.membersByNormalizedName().get("bravo").parentName());
+        assertEquals("Alpha", tree.membersByNormalizedName().get("charlie").parentName());
+        assertTrue(tree.warnings().stream().anyMatch(warning -> warning.toLowerCase().contains("cyclic")));
+        assertFalse(tree.membersByNormalizedName().get("bravo").parentName().equalsIgnoreCase("bravo"));
+    }
+
+    @Test
+    void allFormationShapesSeparateSiblingSubtreesUsingBottomUpWidths() {
+        var tiers = List.of(
+            new SwarmTierDefinition(1, "Leader", 2, List.of()),
+            new SwarmTierDefinition(2, "Sergeant", 4, List.of()),
+            new SwarmTierDefinition(3, "Member", SwarmTierDefinition.UNBOUNDED, List.of()));
+        var online = List.of("Alpha", "Bravo", "Charlie", "Delta", "Echo", "Foxtrot", "Golf", "Hotel",
+            "India", "Juliet", "Kilo", "Lima", "Mike", "November");
+
+        for (var shape : FormationShape.values()) {
+            var tree = COMPILER.compile("Commander", shape, tiers, Map.of(), online, 1L, 2L, 3L);
+            var left = tree.membersByNormalizedName().get("charlie");
+            var right = tree.membersByNormalizedName().get("echo");
+            assertNotNull(left);
+            assertNotNull(right);
+            assertEquals(left.parentName(), right.parentName());
+            var separation = Math.hypot(left.offsetRight() - right.offsetRight(), left.offsetBack() - right.offsetBack());
+            var requiredSeparation = (left.subtreeWidth() + right.subtreeWidth()) * 0.5D
+                + FormationSlotCalculator.BASE_SLOT_SPACING;
+            assertTrue(separation + 1.0E-9D >= requiredSeparation,
+                shape + " overlaps sibling subtrees: separation=" + separation + ", required=" + requiredSeparation);
+            assertTrue(tree.subtreeWidth() >= left.subtreeWidth());
+            assertTrue(tree.subtreeDepth() > 0.5D);
+        }
+    }
+
+    @Test
+    void losingAnExplicitParentFailsOverAndRecoveryRestoresTheOverride() {
+        var tiers = List.of(
+            new SwarmTierDefinition(1, "Leader", 1, List.of()),
+            new SwarmTierDefinition(2, "Member", SwarmTierDefinition.UNBOUNDED, List.of()));
+        var online = List.of("Alpha", "Bravo", "Charlie");
+        var before = compile(tiers, Map.of("charlie", "alpha"), online, 1L);
+        var duringFailover = compile(tiers, Map.of("charlie", "alpha"), List.of("Bravo", "Charlie"), 2L);
+        var afterRecovery = compile(tiers, Map.of("charlie", "alpha"), online, 3L);
+
+        assertEquals("Alpha", before.membersByNormalizedName().get("charlie").parentName());
+        assertEquals("Bravo", duringFailover.membersByNormalizedName().get("charlie").parentName());
+        assertEquals("Alpha", afterRecovery.membersByNormalizedName().get("charlie").parentName());
+    }
+
+    private static SwarmTreeCompiler.CompiledTree compile(
+        List<SwarmTierDefinition> tiers,
+        Map<String, String> overrides,
+        List<String> online,
+        long generation
+    ) {
+        return COMPILER.compile("Commander", FormationShape.SQUARE, tiers, overrides, online,
+            generation, 1L, 1L);
+    }
+}

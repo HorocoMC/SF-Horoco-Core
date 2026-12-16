@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "id": "sf-swarm",
+  "version": "${version}",
+  "name": "sf-swarm",
+  "description": "${description}",
+  "authors": [
+    "SoulFire"
+  ],
+  "contact": {
+    "website": "https://github.com/HorocoMC/SoulFire-Core"
+  },
+  "license": "MIT",
+  "environment": "client",
+  "entrypoints": {
+    "main": [
+      "com.soulfiremc.plugin.swarm.SwarmMod"
+    ]
+  },
+  "depends": {
+    "fabricloader": ">=0.19.5",
+    "minecraft": "26.3",
+    "soulfire": ">=2.10.10",
+    "sf-core": "*",
+    "sf-behavior": "*"
+  }
+}

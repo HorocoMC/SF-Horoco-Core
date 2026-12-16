@@ -41,11 +41,11 @@ jobs:
       - name: Validate wrapper and repository constraints
         run: |
           git show --check --format= --no-ext-diff HEAD
-          if rg -n 'TODO' sf-core/src sf-behavior/src sf-elytra/src; then
+          if rg -n 'TODO' sf-core/src sf-behavior/src sf-elytra/src sf-swarm/src; then
             echo '::error::TODO markers are not permitted in the plugin sources.'
             exit 1
           fi
-          if rg -n '\.stream\(' sf-core/src/main/java sf-behavior/src/main/java sf-elytra/src/main/java; then
+          if rg -n '\.stream\(' sf-core/src/main/java sf-behavior/src/main/java sf-elytra/src/main/java sf-swarm/src/main/java; then
             echo '::error::Stream pipelines are not permitted in the module hot paths.'
             exit 1
           fi
@@ -85,6 +85,7 @@ jobs:
           test -f sf-core/build/libs/sf-core.jar
           test -f sf-behavior/build/libs/sf-behavior.jar
           test -f sf-elytra/build/libs/sf-elytra.jar
+          test -f sf-swarm/build/libs/sf-swarm.jar
 
       - name: Report Gradle failure details
         if: failure() && (steps.upstream.outcome == 'failure' || steps.build.outcome == 'failure')
@@ -125,7 +126,8 @@ jobs:
           core_jar=sf-core/build/libs/sf-core.jar
           behavior_jar=sf-behavior/build/libs/sf-behavior.jar
           elytra_jar=sf-elytra/build/libs/sf-elytra.jar
-          for jar in "$core_jar" "$behavior_jar" "$elytra_jar"; do
+          swarm_jar=sf-swarm/build/libs/sf-swarm.jar
+          for jar in "$core_jar" "$behavior_jar" "$elytra_jar" "$swarm_jar"; do
             test -f "$jar"
             jar tf "$jar" >/dev/null
           done
@@ -137,7 +139,19 @@ jobs:
             echo '::error::sf-elytra must remain independent of sf-behavior and sf-core.'
             exit 1
           fi
-          sha256sum "$core_jar" "$behavior_jar" "$elytra_jar" | tee "$RUNNER_TEMP/plugin-jars.sha256"
+          if jar tf "$swarm_jar" | grep -Eq '^com/soulfiremc/plugin/behavior/|^com/soulfiremc/sfcore/'; then
+            echo '::error::sf-swarm must not bundle sf-behavior or sf-core classes.'
+            exit 1
+          fi
+          if ! jar tf "$swarm_jar" | grep -q '^com/soulfiremc/plugin/swarm/SwarmMod.class$'; then
+            echo '::error::sf-swarm JAR is missing its Fabric entry point.'
+            exit 1
+          fi
+          if ! jar tf "$swarm_jar" | grep -q '^fabric.mod.json$'; then
+            echo '::error::sf-swarm JAR is missing fabric.mod.json.'
+            exit 1
+          fi
+          sha256sum "$core_jar" "$behavior_jar" "$elytra_jar" "$swarm_jar" | tee "$RUNNER_TEMP/plugin-jars.sha256"
 
       - name: Upload sf-core JAR
         uses: actions/upload-artifact@v7
@@ -160,6 +174,14 @@ jobs:
         with:
           name: sf-elytra-${{ github.sha }}
           path: sf-elytra/build/libs/sf-elytra.jar
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload sf-swarm JAR
+        uses: actions/upload-artifact@v7
+        with:
+          name: sf-swarm-${{ github.sha }}
+          path: sf-swarm/build/libs/sf-swarm.jar
           if-no-files-found: error
           retention-days: 14
 

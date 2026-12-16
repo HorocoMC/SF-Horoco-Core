@@ -1,0 +1,7 @@
+dependencies {
+    compileOnly project(':sf-core')
+    compileOnly project(':sf-behavior')
+
+    testImplementation project(':sf-core')
+    testImplementation project(':sf-behavior')
+}

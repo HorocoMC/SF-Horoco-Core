@@ -6,6 +6,7 @@ public enum ActionPriority {
     ELYTRA_FLIGHT(80),
     EAT_FOOD(60),
     SHIELD_BLOCK(40),
+    SWARM_FORMATION(30),
     COMBAT_FOLLOW(20);
 
     private final int value;
