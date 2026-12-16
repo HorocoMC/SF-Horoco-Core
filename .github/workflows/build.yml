@@ -105,6 +105,7 @@ jobs:
           python3 - <<'PY'
           import os
           from pathlib import Path
+          from xml.etree import ElementTree
 
           if os.environ["UPSTREAM_OUTCOME"] == "failure":
               log_path = Path(os.environ["UPSTREAM_LOG"])
@@ -119,7 +120,26 @@ jobs:
               excerpt = "\n".join(lines[start:end])
           else:
               excerpt = "\n".join(lines[-40:])
-          excerpt = excerpt[:3000]
+          if os.environ["BUILD_OUTCOME"] == "failure":
+              test_failures = []
+              for report_path in Path.cwd().glob("**/build/test-results/test/TEST-*.xml"):
+                  try:
+                      test_root = ElementTree.parse(report_path).getroot()
+                  except (OSError, ElementTree.ParseError):
+                      continue
+                  for testcase in test_root.iter("testcase"):
+                      failure = testcase.find("failure")
+                      if failure is None:
+                          failure = testcase.find("error")
+                      if failure is not None:
+                          label = f"{testcase.get('classname', report_path.stem)}#{testcase.get('name', 'unknown')}"
+                          details = failure.get("message", "").strip()
+                          if failure.text and failure.text.strip():
+                              details = f"{details}\n{failure.text.strip()}".strip()
+                          test_failures.append(f"{label}: {details}")
+              if test_failures:
+                  excerpt += "\n\nFailing JUnit tests:\n" + "\n\n".join(test_failures[:20])
+          excerpt = excerpt[:6000]
           escaped = excerpt.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
           print(f"::error title={title}::{escaped}")
           with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
