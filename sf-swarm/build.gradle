@@ -1,6 +1,6 @@
 dependencies {
-    compileOnly project(path: ":sf-core", configuration: "namedElements")
-    compileOnly project(path: ":sf-behavior", configuration: "namedElements")
+    compileOnly project(':sf-core')
+    compileOnly project(':sf-behavior')
 
     testImplementation project(':sf-core')
     testImplementation project(':sf-behavior')
