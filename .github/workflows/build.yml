@@ -263,6 +263,7 @@ jobs:
 
       - name: Verify assets match the v1.0.0 source
         env:
+          GH_TOKEN: ${{ github.token }}
           RELEASE_ASSETS_DIR: ${{ runner.temp }}/release-assets
         run: |
           set -euo pipefail
