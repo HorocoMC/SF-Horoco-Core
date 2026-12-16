@@ -8,6 +8,12 @@ on:
     branches:
       - main
   workflow_dispatch:
+    inputs:
+      publish_release_assets:
+        description: Upload the validated plugin JARs to the existing v1.0.0 release
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: read
@@ -231,3 +237,61 @@ jobs:
           path: '**/build/reports/tests/**'
           if-no-files-found: ignore
           retention-days: 7
+
+  publish-release-assets:
+    name: Upload plugin JARs to v1.0.0 Release
+    if: github.event_name == 'workflow_dispatch' && inputs.publish_release_assets
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: write
+
+    steps:
+      - name: Check out source and release tag
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Download validated plugin JARs
+        uses: actions/download-artifact@v7
+        with:
+          pattern: sf-*-${{ github.sha }}
+          path: ${{ runner.temp }}/release-assets
+          merge-multiple: true
+
+      - name: Verify assets match the v1.0.0 source
+        env:
+          RELEASE_ASSETS_DIR: ${{ runner.temp }}/release-assets
+        run: |
+          set -euo pipefail
+          git fetch origin refs/tags/v1.0.0:refs/tags/v1.0.0
+          if ! git diff --quiet v1.0.0 HEAD -- . ':(exclude).github/workflows/build.yml'; then
+            echo '::error::Plugin source differs from the v1.0.0 tag; refusing to publish mismatched JARs.'
+            git diff --stat v1.0.0 HEAD -- . ':(exclude).github/workflows/build.yml'
+            exit 1
+          fi
+          for jar in sf-core sf-behavior sf-elytra sf-swarm sf-ai-agent; do
+            file="$RELEASE_ASSETS_DIR/$jar.jar"
+            test -s "$file"
+            unzip -tqq "$file"
+          done
+          (cd "$RELEASE_ASSETS_DIR" && sha256sum sf-core.jar sf-behavior.jar sf-elytra.jar sf-swarm.jar sf-ai-agent.jar > SHA256SUMS)
+          cat "$RELEASE_ASSETS_DIR/SHA256SUMS"
+          gh release view v1.0.0 --repo "$GITHUB_REPOSITORY" >/dev/null
+
+      - name: Upload plugin JARs to the v1.0.0 Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_ASSETS_DIR: ${{ runner.temp }}/release-assets
+        run: |
+          gh release upload v1.0.0 \
+            "$RELEASE_ASSETS_DIR/sf-core.jar" \
+            "$RELEASE_ASSETS_DIR/sf-behavior.jar" \
+            "$RELEASE_ASSETS_DIR/sf-elytra.jar" \
+            "$RELEASE_ASSETS_DIR/sf-swarm.jar" \
+            "$RELEASE_ASSETS_DIR/sf-ai-agent.jar" \
+            "$RELEASE_ASSETS_DIR/SHA256SUMS" \
+            --clobber \
+            --repo "$GITHUB_REPOSITORY"
