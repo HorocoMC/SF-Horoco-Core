@@ -10,7 +10,7 @@
   "contact": {
     "website": "https://github.com/HorocoMC/SoulFire-Core"
   },
-  "license": "MIT",
+  "license": "AGPL-3.0-only",
   "environment": "client",
   "entrypoints": {
     "main": [

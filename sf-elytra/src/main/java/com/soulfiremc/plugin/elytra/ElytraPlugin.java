@@ -38,7 +38,7 @@ public final class ElytraPlugin extends ExternalPlugin {
             "1.0.0",
             "Independent per-Bot Elytra flight navigation, firework boosting, and fall rescue.",
             "SoulFire",
-            "MIT",
+            "AGPL-3.0-only",
             "https://github.com/HorocoMC/SoulFire-Core"
         ));
     }

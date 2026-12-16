@@ -52,7 +52,7 @@ public final class BehaviorPlugin extends ExternalPlugin {
             "1.0.0",
             "Per-Bot follow, navigation, combat, guard, and survival behavior controllers.",
             "SoulFire",
-            "MIT",
+            "AGPL-3.0-only",
             "https://github.com/HorocoMC/SoulFire-Core"
         ));
     }

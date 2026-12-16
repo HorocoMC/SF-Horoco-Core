@@ -27,7 +27,7 @@ public final class SwarmPlugin extends ExternalPlugin {
             "1.0.0",
             "N-tier Bot command trees, collision-aware formations, and swarm command control.",
             "SoulFire",
-            "MIT",
+            "AGPL-3.0-only",
             "https://github.com/HorocoMC/SoulFire-Core"
         ));
     }
