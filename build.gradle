@@ -127,7 +127,9 @@ subprojects {
             ? 'Independent per-Bot Elytra flight navigation and emergency rescue plugin.'
             : project.name == 'sf-swarm'
                 ? 'N-tier Bot command trees, collision-aware formations, and swarm command control.'
-                : 'Per-Bot behavior, movement, combat, and survival automation plugin.'
+                : project.name == 'sf-ai-agent'
+                    ? 'Asynchronous, provider-configurable AI agent with safe Bot, Elytra, and swarm actions.'
+                    : 'Per-Bot behavior, movement, combat, and survival automation plugin.'
 
     java {
         toolchain {

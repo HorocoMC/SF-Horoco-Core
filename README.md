@@ -2,7 +2,7 @@
 
 <p align="center">
   <strong>Modular automation for SoulFire Bots</strong><br>
-  Per-Bot behavior · Elytra flight · coordinated N-tier formations
+  Per-Bot behavior · Elytra flight · N-tier formations · optional AI agent
 </p>
 
 <p align="center">
@@ -12,9 +12,9 @@
   &nbsp;·&nbsp; Minecraft host API 26.3
 </p>
 
-Four focused Gradle modules, packaged as independent Fabric/SoulFire plugins. Install only the companions you need; their JARs do not bundle dependencies.
+Five focused Gradle modules, packaged as independent Fabric/SoulFire plugins. Install only the companions you need; their JARs do not bundle dependencies.
 
-**Explore:** [Modules](#modules) · [Quick start](#quick-start) · [Compatibility](#compatibility) · [Core services](#core-services) · [Behavior](#behavior-plugin) · [Elytra](#elytra-plugin) · [Swarm](#n-tier-swarm-plugin) · [Build](#build-and-test) · [License](#license)
+**Explore:** [Modules](#modules) · [Quick start](#quick-start) · [Compatibility](#compatibility) · [Core services](#core-services) · [Behavior](#behavior-plugin) · [Elytra](#elytra-plugin) · [Swarm](#n-tier-swarm-plugin) · [AI agent](#ai-agent-plugin) · [Build](#build-and-test) · [License](#license)
 
 ## Modules
 
@@ -24,8 +24,9 @@ Four focused Gradle modules, packaged as independent Fabric/SoulFire plugins. In
 | 🤖 `sf-behavior` | Follow, navigation, combat, guard, and survival automation | `sf-core` |
 | 🪽 `sf-elytra` | Independent Elytra navigation, firework boosting, landing, and fall rescue | `sf-core` |
 | 🐝 `sf-swarm` | N-tier Bot trees, parent assignment, collision-aware formations, and subtree commands | `sf-core` + `sf-behavior` |
+| 🧠 `sf-ai-agent` | Provider-configurable AI requests and validated Bot, Elytra, and swarm actions | `sf-core`; other plugins are optional |
 
-`sf-elytra` does not depend on `sf-behavior`. In a swarm, the configured commander is tier 0 and Bot tiers start at 1.
+`sf-elytra` does not depend on `sf-behavior`. `sf-ai-agent` remains usable without any optional companion; unavailable actions are omitted from its prompt and rejected if requested. In a swarm, the configured commander is tier 0 and Bot tiers start at 1.
 
 ## Quick start
 
@@ -34,9 +35,9 @@ Four focused Gradle modules, packaged as independent Fabric/SoulFire plugins. In
    ./gradlew clean build
    ```
 2. **Install** the JARs you need from each module's `build/libs/` directory into SoulFire's `minecraft/mods/` directory.
-3. **Include dependencies:** install `sf-core` with `sf-behavior` or `sf-elytra`; install both `sf-core` and `sf-behavior` with `sf-swarm`.
+3. **Include dependencies:** install `sf-core` with `sf-behavior` or `sf-elytra`; install both `sf-core` and `sf-behavior` with `sf-swarm`; `sf-ai-agent` requires only `sf-core` and uses any other installed plugins opportunistically.
 
-The build creates `sf-core.jar`, `sf-behavior.jar`, `sf-elytra.jar`, and `sf-swarm.jar`. GitHub Actions builds the pinned SoulFire source, runs the tests, and checks that all four JARs remain independently packaged.
+The build creates five independent JARs: `sf-core.jar`, `sf-behavior.jar`, `sf-elytra.jar`, `sf-swarm.jar`, and `sf-ai-agent.jar`. GitHub Actions builds the pinned SoulFire source, runs the tests, and checks that each JAR remains independently packaged.
 
 ## Compatibility
 
@@ -118,6 +119,24 @@ Auto-eat filters harmful food and restores the prior hotbar/inventory arrangemen
 | `#swarm charge <target> [subtree-root]` | Alias for `attack` |
 | `#swarm reform [subtree-root]` | Stop subtree behavior and return it to formation |
 | `#swarm status` · `#swarm stop` | Show the tree · stop formation and swarm-launched charges |
+
+## AI agent plugin
+
+`sf-ai-agent` uses Java 25 `HttpClient`, virtual threads, and Gson to talk to OpenAI-compatible chat-completion endpoints. It builds a fresh, tick-captured world/plugin context for each request, keeps up to six turns per Bot, parses JSON (including fenced JSON), validates every proposed action, and dispatches companion actions through their safe APIs or Bot tick queues. Optional behavior, Elytra, and swarm APIs are late-bound, so any of those plugins may be absent.
+
+| Command | Purpose |
+| --- | --- |
+| `#ai <question>` | Ask the AI agent for an answer or a validated action |
+| `#ai clear` | Clear that Bot's six-turn memory and history entries |
+| `#aiconfig status` | Show provider settings; the API key is masked |
+| `#aiconfig preset <openai|openrouter|groq|ollama|zhipu>` | Select an OpenAI-compatible provider preset; Zhipu uses `https://open.bigmodel.cn/api/paas/v4/chat/completions` and `glm-4.7-flash` |
+| `#aiconfig <provider|endpoint|model|key|temperature|timeout> <value>` | Configure the provider; use `key clear` to remove a key |
+| `#aiconfig zhipu-thinking-disabled <on|off>` | Toggle Zhipu's explicit `thinking: {"type":"disabled"}` request option (on by default for `bigmodel.cn`) |
+| `#aiconfig <chat|whitelist|wakeword|cooldown> <value>` | Configure opt-in game-chat triggering |
+
+Configuration is persisted in `config/sf-ai-agent.json`. The file contains the configured API key in plaintext so the agent can authenticate after restart; restrict access to it. `#aiconfig status` and the public API snapshot reveal only the first and last four key characters (short keys are fully masked).
+
+Game-chat triggering is **off by default**. To opt in, add explicit player names with `#aiconfig whitelist Alice,Bob`, set a wake word with `#aiconfig wakeword @ai`, choose a cooldown, then run `#aiconfig chat on`. Triggers also require a recognized sender format, reject the Bot's own messages, and enforce the cooldown. `#ai` and `#aiconfig` commands are limited to trusted console/internal sources; the separate chat-trigger path is whitelist-gated.
 
 ## Build and test
 
