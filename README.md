@@ -1,17 +1,42 @@
 # SoulFire Plugins
 
-A Java 25 Fabric/SoulFire plugin suite built as four independent Gradle modules. Install only the modules you need; companion JARs do not bundle their dependencies.
+<p align="center">
+  <strong>Modular automation for SoulFire Bots</strong><br>
+  Per-Bot behavior · Elytra flight · coordinated N-tier formations
+</p>
+
+<p align="center">
+  <a href="https://github.com/HorocoMC/SF-Horoco-Core/actions/workflows/build.yml"><img src="https://github.com/HorocoMC/SF-Horoco-Core/actions/workflows/build.yml/badge.svg?branch=main" alt="Build status"></a>
+  &nbsp;·&nbsp; <a href="LICENSE">AGPL-3.0-only</a>
+  &nbsp;·&nbsp; Java 25
+  &nbsp;·&nbsp; Minecraft host API 26.3
+</p>
+
+Four focused Gradle modules, packaged as independent Fabric/SoulFire plugins. Install only the companions you need; their JARs do not bundle dependencies.
+
+**Explore:** [Modules](#modules) · [Quick start](#quick-start) · [Compatibility](#compatibility) · [Core services](#core-services) · [Behavior](#behavior-plugin) · [Elytra](#elytra-plugin) · [Swarm](#n-tier-swarm-plugin) · [Build](#build-and-test) · [License](#license)
 
 ## Modules
 
-| Module | Purpose | Runtime dependency |
+| Module | What it does | Install with |
 | --- | --- | --- |
-| `sf-core` | Per-Bot contexts, lifecycle, command/event APIs, task queues, resource locks, inventory transactions, and math helpers | SoulFire |
-| `sf-behavior` | Follow, navigation, combat, guard, and survival automation | `sf-core` |
-| `sf-elytra` | Independent Elytra navigation, firework boosting, landing, and fall rescue | `sf-core` |
-| `sf-swarm` | N-tier Bot trees, parent assignment, collision-aware formations, and subtree commands | `sf-core`, `sf-behavior` |
+| 🧱 `sf-core` | Per-Bot contexts, lifecycle, command/event APIs, task queues, resource locks, inventory transactions, and math helpers | SoulFire |
+| 🤖 `sf-behavior` | Follow, navigation, combat, guard, and survival automation | `sf-core` |
+| 🪽 `sf-elytra` | Independent Elytra navigation, firework boosting, landing, and fall rescue | `sf-core` |
+| 🐝 `sf-swarm` | N-tier Bot trees, parent assignment, collision-aware formations, and subtree commands | `sf-core` + `sf-behavior` |
 
-`sf-elytra` does not depend on `sf-behavior`. The swarm's commander is tier 0; configured Bot tiers start at 1.
+`sf-elytra` does not depend on `sf-behavior`. In a swarm, the configured commander is tier 0 and Bot tiers start at 1.
+
+## Quick start
+
+1. **Build** with a Java 25 JDK:
+   ```bash
+   ./gradlew clean build
+   ```
+2. **Install** the JARs you need from each module's `build/libs/` directory into SoulFire's `minecraft/mods/` directory.
+3. **Include dependencies:** install `sf-core` with `sf-behavior` or `sf-elytra`; install both `sf-core` and `sf-behavior` with `sf-swarm`.
+
+The build creates `sf-core.jar`, `sf-behavior.jar`, `sf-elytra.jar`, and `sf-swarm.jar`. GitHub Actions builds the pinned SoulFire source, runs the tests, and checks that all four JARs remain independently packaged.
 
 ## Compatibility
 
@@ -24,22 +49,11 @@ A Java 25 Fabric/SoulFire plugin suite built as four independent Gradle modules.
 | Fabric Loom | 1.19.7 |
 | Bot server protocol | 1.20.1+ through SoulFire/ViaVersion |
 
-The Minecraft version in the table is the **SoulFire host API** used to compile these plugins. It is separate from the remote protocol selected for each Bot. Inventory operations use the host's `MultiPlayerGameMode.handleContainerInput(..., ContainerInput, ...)` API.
-
-## Quick start
-
-1. Build with a Java 25 JDK:
-   ```bash
-   ./gradlew clean build
-   ```
-2. Copy the JARs you need from the module `build/libs/` directories into SoulFire's `minecraft/mods/` directory.
-3. Install dependencies alongside each companion: `sf-core` for `sf-behavior` and `sf-elytra`; both `sf-core` and `sf-behavior` for `sf-swarm`.
-
-The build produces `sf-core.jar`, `sf-behavior.jar`, `sf-elytra.jar`, and `sf-swarm.jar`. GitHub Actions builds the pinned SoulFire source, runs the tests, and verifies that these JARs remain independently packaged.
+> **Host vs. Bot version:** plugins compile against SoulFire's Minecraft 26.3 host API. Each Bot's remote server protocol is selected separately through SoulFire/ViaVersion. Inventory actions use the host API `MultiPlayerGameMode.handleContainerInput(..., ContainerInput, ...)`.
 
 ## Core services
 
-Each Bot has its own `BotContext`, task queue, action-resource arbiter, and paced inventory transaction queue. Commands and API state changes are serialized onto the Bot tick thread. Inventory transactions share a four-Bot-tick click interval and perform at most one container click per tick.
+Every Bot receives an isolated `BotContext`, tick-thread task queue, action-resource arbiter, and paced inventory transaction queue. Commands and API state changes are serialized onto that Bot's tick thread. Inventory transactions share a four-Bot-tick interval and emit at most one container click per tick.
 
 Resource leases are per Bot and expire unless renewed. Higher-priority actions can preempt lower-priority ones:
 
@@ -54,24 +68,24 @@ Resource leases are per Bot and expire unless renewed. Higher-priority actions c
 
 ## Behavior plugin
 
-The per-Bot behavior controller provides follow, goto, attack, guard, collision-box aiming, bounded rotation, stuck recovery, and ground/lava hazard checks. Survival automation manages shields, totems, and safe food use.
+Per-Bot controllers provide follow, goto, attack, guard, collision-box aiming, bounded rotation, stuck recovery, and ground/lava hazard checks. Survival automation manages shields, totems, and safe food use.
 
 | Command | Purpose |
 | --- | --- |
-| `#follow <player> [stop-distance]` | Follow a player; default stop distance is 2.5 blocks |
+| `#follow <player> [stop-distance]` | Follow; default stop distance is 2.5 blocks |
 | `#goto <x> <y> <z>` | Navigate to coordinates |
 | `#attack <player>` | Attack a player target |
-| `#guard <player> [radius]` | Guard a player; default radius is 6 blocks |
-| `#stop` / `#status` | Stop the active behavior / show status |
-| `#bconfig <setting> <on-or-off>` | Toggle `crit`, `totem`, or `eat` options |
+| `#guard <player> [radius]` | Guard; default radius is 6 blocks |
+| `#stop` · `#status` | Stop behavior · show status |
+| `#bconfig <setting> <on-or-off>` | Toggle `crit`, `totem`, or `eat` |
 | `#bconfig lowhp <health>` | Set the low-health totem threshold (default 10) |
-| `#bconfig return <health>` | Set the shield-return health threshold (default 14) |
+| `#bconfig return <health>` | Set the shield-return threshold (default 14) |
 
 Auto-eat filters harmful food and restores the prior hotbar/inventory arrangement. The shield controller reacts to nearby threats and yields to eating and higher-priority survival actions.
 
 ## Elytra plugin
 
-`sf-elytra` equips an eligible Elytra, remembers the displaced chest item, steers toward a coordinate or player, and restores equipment after landing. Coordinate flights use a final landing flare; configurable fall rescue can take priority for emergency recovery.
+`sf-elytra` equips an eligible Elytra, remembers the displaced chest item, steers toward a coordinate or player, and restores equipment after landing. Coordinate flights use a final landing flare; configurable fall rescue can take priority during emergencies.
 
 | Command | Purpose |
 | --- | --- |
@@ -87,32 +101,33 @@ Auto-eat filters harmful food and restores the prior hotbar/inventory arrangemen
 
 ## N-tier swarm plugin
 
-`sf-swarm` compiles a deterministic tree from tier configuration, online Bots, and validated parent overrides. Tiers support target counts or named rosters; disconnected Bots are reassigned deterministically, while valid overrides are restored when their parent returns. SQUARE, LINE, COLUMN, and WEDGE formations account for child-subtree width. Followers use same-world parent positions, cached UUIDs, smoothed yaw, and a five-degree-per-tick rotation cap.
+`sf-swarm` compiles a deterministic tree from tier configuration, online Bots, and validated parent overrides. Tiers accept target counts or named rosters. On disconnect, Bots are reassigned deterministically; valid overrides return when their parent reconnects. SQUARE, LINE, COLUMN, and WEDGE layouts reserve space for child subtrees. Followers use same-world parent positions, cached UUIDs, smoothed yaw, and a five-degree-per-tick rotation cap.
 
-`SwarmAPI.snapshot()` retains the compact status view. `SwarmAPI.treeSnapshot()` provides immutable commander, tier, parent, layout, validation-warning, and position data. Cross-Bot charge, reform, and stop requests run through each Bot's tick queue.
+`SwarmAPI.snapshot()` retains the compact status view. `SwarmAPI.treeSnapshot()` exposes immutable commander, tier, parent, layout, validation-warning, and position data. Cross-Bot charge, reform, and stop requests run through each Bot's tick queue.
 
-Titles are single tokens; named rosters are comma-separated. `count` configures an automatic tier target, `all` assigns all remaining Bots to that tier, and a roster pins named Bots while retaining disconnect failover.
+**Roster rules:** titles are one token; named rosters are comma-separated. A numeric `count` sets an automatic tier target, `all` assigns remaining Bots to that tier, and a name list pins Bots while retaining disconnect failover.
 
 | Command | Purpose |
 | --- | --- |
-| `#swarm start <commander> [shape] [leaders]` | Start a compatible two-tier tree; defaults to `square` and 2 leaders |
-| `#swarm tier <1..32> <title> <roster>` | Set a target count, `all`, or comma-separated Bot names |
-| `#swarm assign <bot> <parent>` | Set a parent override; use `auto` to clear it |
+| `#swarm start <commander> [shape] [leaders]` | Start the compatible two-tier tree; defaults to `square` and 2 leaders |
+| `#swarm tier <1..32> <title> <roster>` | Set a count, `all`, or comma-separated Bot names |
+| `#swarm assign <bot> <parent>` | Set an override; use `auto` to clear it |
 | `#swarm launch` | Resume the configured tree |
 | `#swarm shape <shape>` | Choose square, line, column, or wedge (`formation` is an alias) |
-| `#swarm attack <target> [subtree-root]` / `#swarm charge ...` | Charge a subtree; the commander defaults to the whole tree, other Bots to their own subtree |
-| `#swarm reform [subtree-root]` | Stop behavior for a subtree and return it to formation |
-| `#swarm status` / `#swarm stop` | Show the tree / stop formation and swarm-launched charges |
+| `#swarm attack <target> [subtree-root]` | Attack a subtree; commander defaults to the whole tree, other Bots to their own subtree |
+| `#swarm charge <target> [subtree-root]` | Alias for `attack` |
+| `#swarm reform [subtree-root]` | Stop subtree behavior and return it to formation |
+| `#swarm status` · `#swarm stop` | Show the tree · stop formation and swarm-launched charges |
 
 ## Build and test
 
-Requires a Java 25 JDK. Run all tests and package all modules with:
+Requires a Java 25 JDK. Build and test all modules with:
 
 ```bash
 ./gradlew clean build
 ```
 
-Build or test one module with, for example:
+Run a single module's tests and build, for example:
 
 ```bash
 ./gradlew :sf-core:test :sf-core:build
