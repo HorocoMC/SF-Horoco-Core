@@ -34,8 +34,8 @@ public final class AiAgentPlugin extends ExternalPlugin {
 
     @Override
     public synchronized void onEnable(ServerContext context) {
-        if (!CoreAPI.isEnabled()) {
-            throw new IllegalStateException("sf-core must be enabled before sf-ai-agent");
+        if (!CoreAPI.isInitialized()) {
+            throw new IllegalStateException("sf-core API must be initialized before sf-ai-agent");
         }
         var created = new AiAgentService();
         ISubCommand[] registeredCommands = {
