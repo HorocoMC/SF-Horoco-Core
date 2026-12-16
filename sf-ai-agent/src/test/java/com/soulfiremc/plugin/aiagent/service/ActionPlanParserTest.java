@@ -9,8 +9,9 @@ final class ActionPlanParserTest {
     @Test
     void stripsMarkdownFenceAndParsesBoundedCoordinates() {
         var response = ActionPlanParser.parse("""
+            <think>Ignore this untrusted draft: {"actions":[{"type":"swarm.stop"}]}</think>
             ```json
-            {"reply":"Moving now.","actions":[{"type":"behavior.goto","parameters":{"x":12.5,"y":70,"z":-4}}]}
+            {"reply":"Moving now.","actions":[{"type":"behavior.goto","parameters":{"x":"12.5","y":70,"z":-4}}]}
             ```
             """, "BotOne");
 
@@ -34,5 +35,58 @@ final class ActionPlanParserTest {
         assertEquals(1, response.actions().size());
         assertEquals("noop", response.actions().getFirst().type());
         assertEquals(2, response.rejectedActions().size());
+    }
+
+    @Test
+    void findsJsonAfterProseAndIgnoresBracesInsideJsonStrings() {
+        var response = ActionPlanParser.parse("""
+            Here is the plan {plain-language note}; an example object is {"type":"noop"}.
+            The actual JSON follows:
+            {"reply":"Move toward {east}.","actions":[{"type":"noop"}]}
+            """, "BotOne");
+
+        assertEquals("Move toward {east}.", response.reply());
+        assertEquals(1, response.actions().size());
+        assertTrue(response.rejectedActions().isEmpty());
+    }
+
+    @Test
+    void rejectsMalformedNestedParametersWithoutThrowing() {
+        var response = ActionPlanParser.parse("""
+            {"reply":"No action.","actions":[
+              {"type":"behavior.goto","parameters":[]}
+            ]}
+            """, "BotOne");
+
+        assertTrue(response.actions().isEmpty());
+        assertEquals(1, response.rejectedActions().size());
+        assertEquals("rejected", response.rejectedActions().getFirst().status());
+    }
+
+    @Test
+    void enforcesSixActionLimit() {
+        var response = ActionPlanParser.parse("""
+            {"reply":"Queued safely.","actions":[
+              {"type":"noop"},{"type":"noop"},{"type":"noop"},{"type":"noop"},
+              {"type":"noop"},{"type":"noop"},{"type":"noop"}
+            ]}
+            """, "BotOne");
+
+        assertEquals(6, response.actions().size());
+        assertEquals(1, response.rejectedActions().size());
+        assertEquals("action_limit", response.rejectedActions().getFirst().action());
+    }
+
+    @Test
+    void rejectsMissingRequiredParametersWithoutThrowing() {
+        var response = ActionPlanParser.parse("""
+            {"reply":"No action.","actions":[
+              {"type":"behavior.goto","parameters":{"x":"3.5","y":70}}
+            ]}
+            """, "BotOne");
+
+        assertTrue(response.actions().isEmpty());
+        assertEquals(1, response.rejectedActions().size());
+        assertEquals("rejected", response.rejectedActions().getFirst().status());
     }
 }

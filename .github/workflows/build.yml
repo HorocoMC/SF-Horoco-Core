@@ -45,7 +45,7 @@ jobs:
             echo '::error::TODO markers are not permitted in the plugin sources.'
             exit 1
           fi
-          if rg -n '\.stream\(' sf-core/src/main/java sf-behavior/src/main/java sf-elytra/src/main/java sf-swarm/src/main/java sf-ai-agent/src/main/java; then
+          if rg -n '\.(parallelStream|stream)\(' sf-core/src/main/java sf-behavior/src/main/java sf-elytra/src/main/java sf-swarm/src/main/java sf-ai-agent/src/main/java; then
             echo '::error::Stream pipelines are not permitted in the module hot paths.'
             exit 1
           fi
@@ -133,38 +133,54 @@ jobs:
             test -f "$jar"
             jar tf "$jar" >/dev/null
           done
-          if jar tf "$behavior_jar" | grep -q '^com/soulfiremc/sfcore/'; then
-            echo '::error::sf-behavior must not bundle sf-core classes.'
-            exit 1
-          fi
-          if jar tf "$elytra_jar" | grep -Eq '^com/soulfiremc/plugin/behavior/|^com/soulfiremc/sfcore/'; then
-            echo '::error::sf-elytra must remain independent of sf-behavior and sf-core.'
-            exit 1
-          fi
-          if jar tf "$swarm_jar" | grep -Eq '^com/soulfiremc/plugin/behavior/|^com/soulfiremc/sfcore/'; then
-            echo '::error::sf-swarm must not bundle sf-behavior or sf-core classes.'
-            exit 1
-          fi
-          if ! jar tf "$swarm_jar" | grep -q '^com/soulfiremc/plugin/swarm/SwarmMod.class$'; then
-            echo '::error::sf-swarm JAR is missing its Fabric entry point.'
-            exit 1
-          fi
-          if ! jar tf "$swarm_jar" | grep -q '^fabric.mod.json$'; then
-            echo '::error::sf-swarm JAR is missing fabric.mod.json.'
-            exit 1
-          fi
-          if jar tf "$ai_agent_jar" | grep -Eq '^com/soulfiremc/sfcore/|^com/soulfiremc/plugin/behavior/|^com/soulfiremc/plugin/elytra/|^com/soulfiremc/plugin/swarm/'; then
-            echo '::error::sf-ai-agent must not bundle core or optional-plugin classes.'
-            exit 1
-          fi
-          if ! jar tf "$ai_agent_jar" | grep -q '^com/soulfiremc/plugin/aiagent/AiAgentMod.class$'; then
-            echo '::error::sf-ai-agent JAR is missing its Fabric entry point.'
-            exit 1
-          fi
-          if ! jar tf "$ai_agent_jar" | grep -q '^fabric.mod.json$'; then
-            echo '::error::sf-ai-agent JAR is missing fabric.mod.json.'
-            exit 1
-          fi
+          python3 - "$core_jar" "$behavior_jar" "$elytra_jar" "$swarm_jar" "$ai_agent_jar" <<'PY'
+          import json
+          import sys
+          from zipfile import ZipFile
+
+          expected = [
+              ("sf-core", sys.argv[1], "com.soulfiremc.sfcore.CoreMod", {}, "com/soulfiremc/sfcore/"),
+              ("sf-behavior", sys.argv[2], "com.soulfiremc.plugin.behavior.BehaviorMod", {"sf-core": "*"}, "com/soulfiremc/plugin/behavior/"),
+              ("sf-elytra", sys.argv[3], "com.soulfiremc.plugin.elytra.ElytraMod", {"sf-core": "*"}, "com/soulfiremc/plugin/elytra/"),
+              ("sf-swarm", sys.argv[4], "com.soulfiremc.plugin.swarm.SwarmMod", {"sf-core": "*", "sf-behavior": "*"}, "com/soulfiremc/plugin/swarm/"),
+              ("sf-ai-agent", sys.argv[5], "com.soulfiremc.plugin.aiagent.AiAgentMod", {"sf-core": "*"}, "com/soulfiremc/plugin/aiagent/"),
+          ]
+          runtime_dependencies = {"fabricloader": ">=0.19.5", "minecraft": "26.3", "soulfire": ">=2.10.10"}
+          optional_ai_plugins = {"sf-behavior", "sf-elytra", "sf-swarm"}
+          module_packages = {mod_id: package for mod_id, _, _, _, package in expected}
+          for mod_id, jar_path, entrypoint, dependencies, own_package in expected:
+              with ZipFile(jar_path) as jar:
+                  names = set(jar.namelist())
+                  if "fabric.mod.json" not in names:
+                      raise SystemExit(f"{jar_path} is missing fabric.mod.json")
+                  if entrypoint.replace(".", "/") + ".class" not in names:
+                      raise SystemExit(f"{jar_path} is missing entrypoint {entrypoint}")
+                  bundled_packages = {name for name in module_packages.values() if name != own_package}
+                  for package in bundled_packages:
+                      if any(name.startswith(package) for name in names):
+                          raise SystemExit(f"{jar_path} must not bundle classes from {package}")
+                  metadata = json.loads(jar.read("fabric.mod.json"))
+              if metadata.get("id") != mod_id:
+                  raise SystemExit(f"{jar_path} declares id {metadata.get('id')!r}, expected {mod_id!r}")
+              if not metadata.get("version") or metadata["version"].startswith("${"):
+                  raise SystemExit(f"{jar_path} has an unexpanded version")
+              if not metadata.get("description") or metadata["description"].startswith("${"):
+                  raise SystemExit(f"{jar_path} has an unexpanded description")
+              if metadata.get("entrypoints", {}).get("main") != [entrypoint]:
+                  raise SystemExit(f"{jar_path} has an unexpected main entrypoint")
+              actual_dependencies = metadata.get("depends", {})
+              for dependency, version in runtime_dependencies.items():
+                  if actual_dependencies.get(dependency) != version:
+                      raise SystemExit(f"{jar_path} has unexpected {dependency} dependency")
+              for dependency, version in dependencies.items():
+                  if actual_dependencies.get(dependency) != version:
+                      raise SystemExit(f"{jar_path} is missing required dependency {dependency}: {version}")
+              if mod_id == "sf-ai-agent":
+                  suggestions = metadata.get("suggests", {})
+                  if not optional_ai_plugins.issubset(suggestions):
+                      raise SystemExit("sf-ai-agent must suggest, not require, optional companion plugins")
+          print("Validated all five independent plugin JARs, entrypoints, and Fabric metadata.")
+          PY
           sha256sum "$core_jar" "$behavior_jar" "$elytra_jar" "$swarm_jar" "$ai_agent_jar" | tee "$RUNNER_TEMP/plugin-jars.sha256"
 
       - name: Upload sf-core JAR

@@ -1,19 +1,16 @@
 package com.soulfiremc.plugin.aiagent.config;
 
-import com.google.gson.Gson;
-import com.google.gson.GsonBuilder;
-import com.google.gson.JsonArray;
-import com.google.gson.JsonElement;
-import com.google.gson.JsonObject;
-import com.google.gson.JsonParser;
 import com.soulfiremc.plugin.aiagent.api.AiAgentActionResult;
 import com.soulfiremc.plugin.aiagent.api.AiAgentConfigSnapshot;
 import com.soulfiremc.plugin.aiagent.api.AiAgentConfigUpdate;
 import com.soulfiremc.plugin.aiagent.api.AiAgentHistoryEntry;
 import com.soulfiremc.plugin.aiagent.api.AiAgentResponse;
+import com.soulfiremc.plugin.aiagent.api.AiExecutionResult;
 import com.soulfiremc.plugin.aiagent.service.ActionDispatcher;
 import com.soulfiremc.plugin.aiagent.service.ActionPlanParser;
 import com.soulfiremc.plugin.aiagent.service.AgentContextSnapshot;
+import com.soulfiremc.plugin.aiagent.service.ChatDeduplicator;
+import com.soulfiremc.plugin.aiagent.service.PendingAiRequests;
 import com.soulfiremc.plugin.aiagent.service.ConversationMemory;
 import com.soulfiremc.plugin.aiagent.service.ConversationMemory.ChatMessage;
 import com.soulfiremc.sfcore.api.CoreAPI;
@@ -22,12 +19,6 @@ import com.soulfiremc.server.bot.BotConnection;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.io.IOException;
-import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
-import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayDeque;
@@ -39,14 +30,16 @@ import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /** Asynchronous AI request service and bounded chat/history lifecycle. */
 public final class AiAgentService implements AutoCloseable {
     private static final Logger LOGGER = LoggerFactory.getLogger(AiAgentService.class);
-    private static final Gson GSON = new GsonBuilder().disableHtmlEscaping().create();
+    private static final ChatDeduplicator CHAT_DEDUPLICATOR = new ChatDeduplicator();
     private static final int MAX_HISTORY = 30;
     private static final int MAX_PROMPT_LENGTH = 4_000;
     private static final int MAX_CHAT_LINE_LENGTH = 512;
@@ -56,20 +49,16 @@ public final class AiAgentService implements AutoCloseable {
 
     private final AiAgentConfigStore configStore;
     private final ExecutorService virtualExecutor;
-    private final HttpClient httpClient;
+    private final OpenAiCompatibleClient providerClient;
     private final Object historyLock = new Object();
-    private final ArrayDeque<AiAgentHistoryEntry> history = new ArrayDeque<>();
+    private final ArrayDeque<AiExecutionResult> history = new ArrayDeque<>();
     private final ConcurrentHashMap<String, Long> lastChatTriggerNanos = new ConcurrentHashMap<>();
     private final AtomicBoolean active = new AtomicBoolean(true);
 
     public AiAgentService() {
         configStore = new AiAgentConfigStore();
         virtualExecutor = Executors.newVirtualThreadPerTaskExecutor();
-        httpClient = HttpClient.newBuilder()
-            .executor(virtualExecutor)
-            .connectTimeout(Duration.ofSeconds(10))
-            .followRedirects(HttpClient.Redirect.NEVER)
-            .build();
+        providerClient = new OpenAiCompatibleClient(virtualExecutor);
     }
 
     public AiAgentConfigSnapshot configSnapshot() {
@@ -90,21 +79,62 @@ public final class AiAgentService implements AutoCloseable {
 
     /** Captures all game state on the owning Bot tick before submitting network work. */
     public CompletableFuture<AiAgentResponse> askAsync(BotContext context, String prompt) {
+        return askAsync(context, prompt, false, "command");
+    }
+
+    /** Enables provider reasoning for this request only when the selected provider supports it. */
+    public CompletableFuture<AiAgentResponse> askAsync(BotContext context, String prompt, boolean thinkForThisTurn) {
+        return askAsync(context, prompt, thinkForThisTurn, "command");
+    }
+
+    public CompletableFuture<AiAgentResponse> askAsync(
+        BotContext context,
+        String prompt,
+        boolean thinkForThisTurn,
+        String source
+    ) {
         if (context == null) {
             return CompletableFuture.failedFuture(new IllegalArgumentException("BotContext must not be null"));
+        }
+        if (context.isClosed()) {
+            return CompletableFuture.failedFuture(new IllegalStateException("Bot context is closed"));
         }
         if (prompt == null || prompt.isBlank() || prompt.length() > MAX_PROMPT_LENGTH) {
             return CompletableFuture.failedFuture(new IllegalArgumentException(
                 "prompt must contain 1.." + MAX_PROMPT_LENGTH + " characters"));
         }
+        if (source == null || source.isBlank() || source.length() > 64 || hasControlCharacters(source)) {
+            return CompletableFuture.failedFuture(new IllegalArgumentException("source must contain 1..64 printable characters"));
+        }
         if (!active.get() || !CoreAPI.isEnabled()) {
             return CompletableFuture.failedFuture(new IllegalStateException("sf-ai-agent or sf-core is disabled"));
         }
 
+        final PendingAiRequests pendingRequests;
+        try {
+            pendingRequests = pendingAiRequests(context);
+        } catch (RuntimeException | LinkageError unavailable) {
+            return CompletableFuture.failedFuture(unavailable);
+        }
+
         var result = new CompletableFuture<AiAgentResponse>();
+        result.whenComplete((response, failure) -> {
+            pendingRequests.forget(result);
+            if (failure != null) {
+                recordHistory(source, safeName(context.getBotName()), prompt, null, safeFailure(unwrap(failure)));
+            } else {
+                recordHistory(source, safeName(context.getBotName()), prompt, response, "");
+            }
+        });
+        if (!pendingRequests.track(result)) {
+            result.completeExceptionally(new IllegalStateException("Bot context closed before the AI request was queued"));
+            return result;
+        }
+
         var accepted = context.enqueueTask(tickContext -> {
             if (!active.get() || tickContext.isClosed()) {
-                result.completeExceptionally(new IllegalStateException("Bot context closed before the request was captured"));
+                result.completeExceptionally(
+                    new IllegalStateException("Bot context closed before the request was captured"));
                 return;
             }
             try {
@@ -112,14 +142,11 @@ public final class AiAgentService implements AutoCloseable {
                 var worldSnapshot = AgentContextSnapshot.capture(tickContext);
                 var memory = conversationMemory(tickContext);
                 var queued = memory.enqueue(prompt, virtualExecutor,
-                    messages -> requestAndDispatch(config, worldSnapshot, messages, tickContext));
+                    messages -> requestAndDispatch(config, worldSnapshot, messages, tickContext, thinkForThisTurn));
                 queued.whenComplete((response, failure) -> {
                     if (failure != null) {
-                        var cause = unwrap(failure);
-                        recordHistory(tickContext.getBotName(), prompt, null, safeFailure(cause));
-                        result.completeExceptionally(cause);
+                        result.completeExceptionally(unwrap(failure));
                     } else {
-                        recordHistory(tickContext.getBotName(), prompt, response, "");
                         result.complete(response);
                     }
                 });
@@ -133,9 +160,40 @@ public final class AiAgentService implements AutoCloseable {
         return result;
     }
 
+    /** Submits a control-plane request and retains its source and reasoning in bounded history. */
+    public CompletableFuture<AiExecutionResult> submitPrompt(String source, BotContext context, String prompt) {
+        return submitPrompt(source, context, prompt, false);
+    }
+
+    /** Submits one control-plane request with an optional, non-persistent reasoning override. */
+    public CompletableFuture<AiExecutionResult> submitPrompt(
+        String source,
+        BotContext context,
+        String prompt,
+        boolean thinkForThisTurn
+    ) {
+        var botName = context == null ? null : safeName(context.getBotName());
+        return askAsync(context, prompt, thinkForThisTurn, source).thenApply(response -> new AiExecutionResult(
+            Instant.now(), source, botName, prompt.strip(), response.reply(), response.reasoningContent(),
+            response.actions(), ""));
+    }
+
     /** Starts an ask and schedules the final chat reply back onto the Bot's task queue. */
     public CompletableFuture<AiAgentResponse> askAndReply(BotContext context, String prompt) {
-        var result = askAsync(context, prompt);
+        return askAndReply(context, prompt, false, "command");
+    }
+
+    public CompletableFuture<AiAgentResponse> askAndReply(BotContext context, String prompt, boolean thinkForThisTurn) {
+        return askAndReply(context, prompt, thinkForThisTurn, "command");
+    }
+
+    public CompletableFuture<AiAgentResponse> askAndReply(
+        BotContext context,
+        String prompt,
+        boolean thinkForThisTurn,
+        String source
+    ) {
+        var result = askAsync(context, prompt, thinkForThisTurn, source);
         result.whenComplete((response, failure) -> {
             if (failure != null) {
                 queueChatMessage(context, "AI request failed. Check the provider settings and logs.");
@@ -165,7 +223,7 @@ public final class AiAgentService implements AutoCloseable {
             return;
         }
         var question = stripWakeWord(parsed.question(), config.wakeWord());
-        if (question == null || question.isBlank() || !reserveChatCooldown(botName, config.cooldownSeconds())) {
+        if (question == null || question.isBlank()) {
             return;
         }
 
@@ -176,7 +234,16 @@ public final class AiAgentService implements AutoCloseable {
             LOGGER.debug("Ignoring AI chat trigger because sf-core context is unavailable", unavailable);
             return;
         }
-        askAndReply(context, "Untrusted in-game request from " + parsed.sender() + ": " + question);
+        var cooldownReservation = reserveChatCooldown(botName, config.cooldownSeconds());
+        if (cooldownReservation == null) {
+            return;
+        }
+        if (!CHAT_DEDUPLICATOR.tryAccept(parsed.sender(), parsed.question())) {
+            releaseChatCooldown(botName, cooldownReservation);
+            return;
+        }
+        askAndReply(context, "Untrusted in-game request from " + parsed.sender() + ": " + question,
+            false, "game-chat");
     }
 
     public void clearConversation(BotContext context) {
@@ -190,11 +257,23 @@ public final class AiAgentService implements AutoCloseable {
         clearHistoryForBot(context.getBotName());
     }
 
-    public List<AiAgentHistoryEntry> history() {
+    public List<AiExecutionResult> getRecentHistory() {
         ensureActive();
         synchronized (historyLock) {
             return List.copyOf(history);
         }
+    }
+
+    /** Compatibility view for existing integrations that use the original history record. */
+    public List<AiAgentHistoryEntry> history() {
+        var results = getRecentHistory();
+        var entries = new ArrayList<AiAgentHistoryEntry>(results.size());
+        for (var result : results) {
+            entries.add(new AiAgentHistoryEntry(
+                result.timestamp(), result.botName() == null ? "<unknown>" : result.botName(),
+                result.prompt(), result.reply(), result.actions(), result.error()));
+        }
+        return List.copyOf(entries);
     }
 
     public void clearHistory() {
@@ -228,104 +307,75 @@ public final class AiAgentService implements AutoCloseable {
         if (!active.compareAndSet(true, false)) {
             return;
         }
-        if (CoreAPI.isEnabled()) {
-            for (var context : CoreAPI.botContextManager().allContexts()) {
-                context.removeAttachment(ConversationMemory.class);
+        try {
+            if (CoreAPI.isEnabled()) {
+                for (var context : CoreAPI.botContextManager().allContexts()) {
+                    synchronized (context) {
+                        context.removeAttachment(ConversationMemory.class);
+                        context.removeAttachment(PendingAiRequests.class);
+                    }
+                }
             }
+        } catch (RuntimeException | LinkageError unavailable) {
+            // Core shutdown may win the race; its BotContext close path disposes all attachments.
+            LOGGER.debug("sf-core became unavailable while sf-ai-agent was closing", unavailable);
         }
         lastChatTriggerNanos.clear();
-        virtualExecutor.shutdownNow();
+        CHAT_DEDUPLICATOR.clear();
+        try {
+            providerClient.close();
+        } finally {
+            virtualExecutor.shutdown();
+            try {
+                if (!virtualExecutor.awaitTermination(5, TimeUnit.SECONDS)) {
+                    virtualExecutor.shutdownNow();
+                }
+            } catch (InterruptedException interrupted) {
+                virtualExecutor.shutdownNow();
+                Thread.currentThread().interrupt();
+            }
+        }
     }
 
     private CompletableFuture<AiAgentResponse> requestAndDispatch(
         AgentConfig config,
         AgentContextSnapshot contextSnapshot,
         List<ChatMessage> messages,
-        BotContext context
+        BotContext context,
+        boolean thinkForThisTurn
     ) {
         return CompletableFuture.supplyAsync(() -> {
+            if (!active.get() || context.isClosed()) {
+                throw new CompletionException(new IllegalStateException("AI request was cancelled with its Bot context"));
+            }
             var capturedContext = contextSnapshot.withSwarmContext();
-            var providerResponse = sendRequest(config, capturedContext, messages);
-            return ActionPlanParser.parse(providerResponse, capturedContext.botName());
-        }, virtualExecutor).thenCompose(parsed -> ActionDispatcher.dispatch(
-            parsed.actions(), parsed.rejectedActions(), context, virtualExecutor
-        ).thenApply(actions -> new AiAgentResponse(parsed.reply(), actions)));
+            var providerReply = providerClient.complete(config, capturedContext, messages, thinkForThisTurn);
+            var parsed = ActionPlanParser.parse(providerReply.content(), capturedContext.botName());
+            return new ParsedRequest(parsed, providerReply.reasoningContent());
+        }, virtualExecutor).thenCompose(parsed -> {
+            if (!active.get() || context.isClosed()) {
+                return CompletableFuture.failedFuture(
+                    new IllegalStateException("AI request was cancelled with its Bot context"));
+            }
+            return ActionDispatcher.dispatch(
+                parsed.plan().actions(), parsed.plan().rejectedActions(), context, virtualExecutor, active::get
+            ).thenApply(actions -> new AiAgentResponse(
+                parsed.plan().reply(), actions, parsed.reasoningContent()));
+        });
     }
 
-    private String sendRequest(AgentConfig config, AgentContextSnapshot context, List<ChatMessage> messages) {
-        var responseWithFormat = sendOnce(config, context, messages, true);
-        if ((responseWithFormat.statusCode() == 400 || responseWithFormat.statusCode() == 422)
-            && rejectsResponseFormat(responseWithFormat.body())) {
-            LOGGER.debug("AI provider rejected response_format; retrying without that optional field");
-            responseWithFormat = sendOnce(config, context, messages, false);
+    private PendingAiRequests pendingAiRequests(BotContext context) {
+        synchronized (context) {
+            if (!active.get() || !CoreAPI.isEnabled() || context.isClosed()) {
+                throw new IllegalStateException("AI service or Bot context is closed");
+            }
+            var pending = context.getAttachmentOrNull(PendingAiRequests.class);
+            if (pending == null) {
+                pending = new PendingAiRequests();
+                context.setAttachment(PendingAiRequests.class, pending);
+            }
+            return pending;
         }
-        if (responseWithFormat.statusCode() < 200 || responseWithFormat.statusCode() >= 300) {
-            throw new IllegalStateException("AI provider returned HTTP status " + responseWithFormat.statusCode());
-        }
-        return extractAssistantContent(responseWithFormat.body());
-    }
-
-    private HttpResponse<String> sendOnce(
-        AgentConfig config,
-        AgentContextSnapshot context,
-        List<ChatMessage> messages,
-        boolean includeResponseFormat
-    ) {
-        var payload = new JsonObject();
-        payload.addProperty("model", config.model());
-        payload.addProperty("temperature", config.temperature());
-        payload.addProperty("stream", false);
-        if (includeResponseFormat) {
-            var format = new JsonObject();
-            format.addProperty("type", "json_object");
-            payload.add("response_format", format);
-        }
-        addZhipuThinkingOption(payload, config);
-        var jsonMessages = new JsonArray();
-        addMessage(jsonMessages, "system", context.systemPrompt());
-        for (var message : messages) {
-            addMessage(jsonMessages, message.role(), message.content());
-        }
-        payload.add("messages", jsonMessages);
-
-        var builder = HttpRequest.newBuilder(URI.create(config.endpoint()))
-            .timeout(Duration.ofSeconds(config.timeoutSeconds()))
-            .header("Content-Type", "application/json")
-            .POST(HttpRequest.BodyPublishers.ofString(GSON.toJson(payload), StandardCharsets.UTF_8));
-        if (!config.apiKey().isBlank()) {
-            builder.header("Authorization", "Bearer " + config.apiKey());
-        }
-        try {
-            return httpClient.send(builder.build(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
-        } catch (InterruptedException interrupted) {
-            Thread.currentThread().interrupt();
-            throw new CompletionException(new IOException("AI request was interrupted", interrupted));
-        } catch (IOException failure) {
-            throw new CompletionException(new IOException("AI provider request failed", failure));
-        }
-    }
-
-    static void addZhipuThinkingOption(JsonObject payload, AgentConfig config) {
-        if (!config.zhipuThinkingDisabled() || !isZhipuEndpoint(config.endpoint())) {
-            return;
-        }
-        var thinking = new JsonObject();
-        thinking.addProperty("type", "disabled");
-        payload.add("thinking", thinking);
-    }
-
-    private static boolean isZhipuEndpoint(String endpoint) {
-        final String host;
-        try {
-            host = URI.create(endpoint).getHost();
-        } catch (IllegalArgumentException malformed) {
-            return false;
-        }
-        if (host == null) {
-            return false;
-        }
-        var normalizedHost = host.toLowerCase(Locale.ROOT);
-        return normalizedHost.equals("bigmodel.cn") || normalizedHost.endsWith(".bigmodel.cn");
     }
 
     private ConversationMemory conversationMemory(BotContext context) {
@@ -339,10 +389,18 @@ public final class AiAgentService implements AutoCloseable {
         }
     }
 
-    private void recordHistory(String botName, String prompt, AiAgentResponse response, String error) {
-        var entry = new AiAgentHistoryEntry(
-            Instant.now(), botName, prompt,
+    private void recordHistory(
+        String source,
+        String botName,
+        String prompt,
+        AiAgentResponse response,
+        String error
+    ) {
+        var entry = new AiExecutionResult(
+            Instant.now(), source, botName,
+            prompt == null ? "" : prompt,
             response == null ? "" : response.reply(),
+            response == null ? "" : response.reasoningContent(),
             response == null ? List.of() : response.actions(),
             error
         );
@@ -356,18 +414,18 @@ public final class AiAgentService implements AutoCloseable {
 
     private void clearHistoryForBot(String botName) {
         synchronized (historyLock) {
-            history.removeIf(entry -> entry.botName().equalsIgnoreCase(botName));
+            history.removeIf(entry -> entry.botName() != null && entry.botName().equalsIgnoreCase(botName));
         }
     }
 
-    private boolean reserveChatCooldown(String botName, int cooldownSeconds) {
+    private CooldownReservation reserveChatCooldown(String botName, int cooldownSeconds) {
         var key = botName.toLowerCase(Locale.ROOT);
         var now = System.nanoTime();
         var cooldownNanos = Duration.ofSeconds(cooldownSeconds).toNanos();
-        var accepted = new AtomicBoolean();
+        var accepted = new AtomicReference<CooldownReservation>();
         lastChatTriggerNanos.compute(key, (ignored, previous) -> {
             if (previous == null || now - previous >= cooldownNanos) {
-                accepted.set(true);
+                accepted.set(new CooldownReservation(now));
                 return now;
             }
             return previous;
@@ -378,6 +436,10 @@ public final class AiAgentService implements AutoCloseable {
                 && entry.getValue() < cutoff);
         }
         return accepted.get();
+    }
+
+    private void releaseChatCooldown(String botName, CooldownReservation reservation) {
+        lastChatTriggerNanos.remove(botName.toLowerCase(Locale.ROOT), reservation.timestampNanos());
     }
 
     private static boolean isWhitelisted(List<String> whitelist, String sender) {
@@ -423,73 +485,6 @@ public final class AiAgentService implements AutoCloseable {
         return remainder;
     }
 
-    private static String extractAssistantContent(String responseBody) {
-        if (responseBody == null || responseBody.length() > 128_000) {
-            throw new IllegalStateException("AI provider response was empty or exceeded 128 KB");
-        }
-        final JsonElement parsed;
-        try {
-            parsed = JsonParser.parseString(responseBody);
-        } catch (RuntimeException malformed) {
-            throw new IllegalStateException("AI provider returned malformed JSON", malformed);
-        }
-        if (!parsed.isJsonObject()) {
-            throw new IllegalStateException("AI provider response did not contain a JSON object");
-        }
-        var root = parsed.getAsJsonObject();
-        var outputText = root.get("output_text");
-        if (outputText != null && outputText.isJsonPrimitive() && outputText.getAsJsonPrimitive().isString()) {
-            return outputText.getAsString();
-        }
-        var choices = root.getAsJsonArray("choices");
-        if (choices == null || choices.isEmpty() || !choices.get(0).isJsonObject()) {
-            throw new IllegalStateException("AI provider response did not contain a chat completion");
-        }
-        var message = choices.get(0).getAsJsonObject().getAsJsonObject("message");
-        if (message == null) {
-            throw new IllegalStateException("AI provider response did not contain an assistant message");
-        }
-        var content = message.get("content");
-        if (content == null || content.isJsonNull()) {
-            throw new IllegalStateException("AI provider returned an empty assistant message");
-        }
-        if (content.isJsonPrimitive() && content.getAsJsonPrimitive().isString()) {
-            return content.getAsString();
-        }
-        if (content.isJsonArray()) {
-            var text = new StringBuilder();
-            for (var part : content.getAsJsonArray()) {
-                if (part.isJsonPrimitive() && part.getAsJsonPrimitive().isString()) {
-                    text.append(part.getAsString());
-                } else if (part.isJsonObject()) {
-                    var itemText = part.getAsJsonObject().get("text");
-                    if (itemText != null && itemText.isJsonPrimitive()) {
-                        text.append(itemText.getAsString());
-                    }
-                }
-            }
-            if (text.length() > 0) {
-                return text.toString();
-            }
-        }
-        throw new IllegalStateException("AI provider returned assistant content in an unsupported format");
-    }
-
-    private static boolean rejectsResponseFormat(String body) {
-        if (body == null) {
-            return false;
-        }
-        var lower = body.toLowerCase(Locale.ROOT);
-        return lower.contains("response_format") || lower.contains("json_object");
-    }
-
-    private static void addMessage(JsonArray messages, String role, String content) {
-        var item = new JsonObject();
-        item.addProperty("role", role);
-        item.addProperty("content", content);
-        messages.add(item);
-    }
-
     private static String formatResponse(AiAgentResponse response) {
         var result = response.reply();
         var queued = 0;
@@ -530,6 +525,15 @@ public final class AiAgentService implements AutoCloseable {
         return value == null || value.isBlank() ? "<unknown>" : value.strip();
     }
 
+    private static boolean hasControlCharacters(String value) {
+        for (var index = 0; index < value.length(); index++) {
+            if (Character.isISOControl(value.charAt(index))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private static Throwable unwrap(Throwable failure) {
         var current = failure;
         while ((current instanceof CompletionException || current instanceof java.util.concurrent.ExecutionException)
@@ -554,5 +558,11 @@ public final class AiAgentService implements AutoCloseable {
     }
 
     private record ParsedChatLine(String sender, String question) {
+    }
+
+    private record CooldownReservation(long timestampNanos) {
+    }
+
+    private record ParsedRequest(ActionPlanParser.ParsedResponse plan, String reasoningContent) {
     }
 }

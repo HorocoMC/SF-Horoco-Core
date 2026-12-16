@@ -24,6 +24,7 @@ final class AiAgentConfigStoreTest {
         assertEquals("zhipu", snapshot.provider());
         assertEquals("https://open.bigmodel.cn/api/paas/v4/chat/completions", snapshot.endpoint());
         assertEquals("glm-4.7-flash", snapshot.model());
+        assertEquals(0.1D, snapshot.temperature(), 0.0D);
         assertTrue(snapshot.zhipuThinkingDisabled());
     }
 

@@ -28,7 +28,7 @@ record AgentConfig(
             "https://api.openai.com/v1/chat/completions",
             "gpt-4o-mini",
             "",
-            0.2D,
+            0.1D,
             45,
             false,
             List.of(),

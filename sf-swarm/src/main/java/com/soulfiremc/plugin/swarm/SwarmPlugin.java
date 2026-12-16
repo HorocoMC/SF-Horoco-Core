@@ -19,7 +19,8 @@ public final class SwarmPlugin extends ExternalPlugin {
     private static final Logger LOGGER = LoggerFactory.getLogger(SwarmPlugin.class);
 
     private final ISubCommand command = new SwarmCommand();
-    private final EventBus.BotTickCallback tickListener = SwarmCoordinator::tick;
+    private final EventBus.BotTickCallback tickListener = this::onBotTick;
+    private volatile boolean active;
 
     public SwarmPlugin() {
         super(new PluginInfo(
@@ -39,15 +40,19 @@ public final class SwarmPlugin extends ExternalPlugin {
         }
 
         var commandRegistered = false;
+        active = true;
         try {
             CoreAPI.registerCommand(command);
             commandRegistered = true;
             CoreAPI.registerTickListener(tickListener);
             LOGGER.info("sf-swarm enabled with the #swarm command");
         } catch (RuntimeException | Error failure) {
-            CoreAPI.unregisterTickListener(tickListener);
-            if (commandRegistered) {
-                CoreAPI.unregisterCommand(command.getName());
+            active = false;
+            if (CoreAPI.isEnabled()) {
+                CoreAPI.unregisterTickListener(tickListener);
+                if (commandRegistered) {
+                    CoreAPI.unregisterCommand(command.getName());
+                }
             }
             throw failure;
         }
@@ -55,18 +60,33 @@ public final class SwarmPlugin extends ExternalPlugin {
 
     @Override
     public void onDisable() {
+        active = false;
         if (!CoreAPI.isEnabled()) {
             SwarmGlobalConfig.getInstance().shutdown();
             return;
         }
 
-        CoreAPI.unregisterTickListener(tickListener);
-        CoreAPI.unregisterCommand(command.getName());
-        for (var context : CoreAPI.botContextManager().allContexts()) {
-            context.enqueueTask(SwarmPlugin::detachState);
+        try {
+            CoreAPI.unregisterTickListener(tickListener);
+            CoreAPI.unregisterCommand(command.getName());
+            for (var context : CoreAPI.botContextManager().allContexts()) {
+                if (!context.enqueueTask(SwarmPlugin::detachState) && !context.isClosed()) {
+                    LOGGER.warn("Could not queue swarm-state cleanup for Bot {}", context.getBotName());
+                }
+            }
+        } catch (RuntimeException | LinkageError unavailable) {
+            // If sf-core is shutting down concurrently, its context close path disposes Bot attachments.
+            LOGGER.debug("sf-core became unavailable while sf-swarm was closing", unavailable);
+        } finally {
+            SwarmGlobalConfig.getInstance().shutdown();
         }
-        SwarmGlobalConfig.getInstance().shutdown();
-        LOGGER.info("sf-swarm disabled and detached Bot states");
+        LOGGER.info("sf-swarm disabled; queued Bot-state cleanup");
+    }
+
+    private void onBotTick(BotContext context) {
+        if (active) {
+            SwarmCoordinator.tick(context);
+        }
     }
 
     private static void detachState(BotContext context) {

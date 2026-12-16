@@ -4,6 +4,7 @@ import com.soulfiremc.server.bot.BotConnection;
 import com.soulfiremc.sfcore.api.context.BotContext;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.world.entity.player.Player;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -21,6 +22,8 @@ public record AgentContextSnapshot(
     String swarmSummary,
     List<String> installedPlugins
 ) {
+    private static final int MAX_NEARBY_PLAYERS = 15;
+
     public AgentContextSnapshot {
         installedPlugins = List.copyOf(installedPlugins);
     }
@@ -34,15 +37,13 @@ public record AgentContextSnapshot(
                 if (!bot.isDisconnecting()) {
                     var minecraft = bot.minecraft();
                     LocalPlayer player = minecraft == null ? null : minecraft.player;
-                    if (player != null && !player.isRemoved() && player.level() instanceof ClientLevel level) {
-                        world = String.format(Locale.ROOT,
-                            "dimension=%s, position=(%.1f, %.1f, %.1f), health=%.1f, onGround=%s",
-                            level.dimension(), player.getX(), player.getY(), player.getZ(),
-                            player.getHealth(), player.onGround());
+                    var playerLevel = player == null ? null : player.level();
+                    if (player != null && !player.isRemoved() && playerLevel instanceof ClientLevel level) {
+                        world = summarizeWorld(player, level);
                     }
                 }
             }
-        } catch (IllegalStateException unavailable) {
+        } catch (RuntimeException | LinkageError unavailable) {
             world = "player/world state unavailable";
         }
 
@@ -67,6 +68,67 @@ public record AgentContextSnapshot(
         }
         return new AgentContextSnapshot(botName, world, behavior, behaviorSummary, elytra, elytraSummary,
             swarm, swarmSummary, installed);
+    }
+
+    private static String summarizeWorld(LocalPlayer player, ClientLevel level) {
+        var nearestPlayers = new ArrayList<NearbyPlayer>(MAX_NEARBY_PLAYERS);
+        var players = level.players();
+        if (players != null) {
+            var count = players.size();
+            for (var index = 0; index < count; index++) {
+                final Player candidate;
+                try {
+                    candidate = players.get(index);
+                } catch (IndexOutOfBoundsException concurrentWorldUpdate) {
+                    break;
+                }
+                if (candidate == null || candidate == player || candidate.isRemoved() || candidate.level() != level) {
+                    continue;
+                }
+                var name = candidate.getName();
+                if (name == null) {
+                    continue;
+                }
+                var dx = candidate.getX() - player.getX();
+                var dy = candidate.getY() - player.getY();
+                var dz = candidate.getZ() - player.getZ();
+                var distanceSquared = dx * dx + dy * dy + dz * dz;
+                if (!Double.isFinite(distanceSquared)) {
+                    continue;
+                }
+                if (nearestPlayers.size() == MAX_NEARBY_PLAYERS
+                    && distanceSquared >= nearestPlayers.getLast().distanceSquared()) {
+                    continue;
+                }
+                var insertionIndex = 0;
+                while (insertionIndex < nearestPlayers.size()
+                    && nearestPlayers.get(insertionIndex).distanceSquared() <= distanceSquared) {
+                    insertionIndex++;
+                }
+                nearestPlayers.add(insertionIndex, new NearbyPlayer(name.getString(), distanceSquared));
+                if (nearestPlayers.size() > MAX_NEARBY_PLAYERS) {
+                    nearestPlayers.remove(nearestPlayers.size() - 1);
+                }
+            }
+        }
+
+        var summary = new StringBuilder(512)
+            .append(String.format(Locale.ROOT,
+                "dimension=%s, position=(%.1f, %.1f, %.1f), health=%.1f, onGround=%s, nearestPlayers=[",
+                level.dimension(), player.getX(), player.getY(), player.getZ(), player.getHealth(), player.onGround()));
+        for (var index = 0; index < nearestPlayers.size(); index++) {
+            if (index > 0) {
+                summary.append(", ");
+            }
+            var nearby = nearestPlayers.get(index);
+            summary.append(nearby.name()).append('(')
+                .append(String.format(Locale.ROOT, "%.1f", Math.sqrt(nearby.distanceSquared())))
+                .append("m)");
+        }
+        return summary.append(']').toString();
+    }
+
+    private record NearbyPlayer(String name, double distanceSquared) {
     }
 
     public AgentContextSnapshot withSwarmContext() {

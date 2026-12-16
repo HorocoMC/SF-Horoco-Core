@@ -45,6 +45,7 @@ public final class BehaviorPlugin extends ExternalPlugin {
         new BehaviorConfigCommand()
     };
     private final EventBus.BotTickCallback tickListener = this::onBotTick;
+    private volatile boolean active;
 
     public BehaviorPlugin() {
         super(new PluginInfo(
@@ -64,6 +65,7 @@ public final class BehaviorPlugin extends ExternalPlugin {
         }
 
         var registeredCommands = 0;
+        active = true;
         try {
             for (var command : commands) {
                 CoreAPI.registerCommand(command);
@@ -72,8 +74,12 @@ public final class BehaviorPlugin extends ExternalPlugin {
             CoreAPI.registerTickListener(tickListener);
             LOGGER.info("sf-behavior enabled with {} commands", registeredCommands);
         } catch (RuntimeException | Error failure) {
-            for (var index = 0; index < registeredCommands; index++) {
-                CoreAPI.unregisterCommand(commands[index].getName());
+            active = false;
+            if (CoreAPI.isEnabled()) {
+                CoreAPI.unregisterTickListener(tickListener);
+                for (var index = 0; index < registeredCommands; index++) {
+                    CoreAPI.unregisterCommand(commands[index].getName());
+                }
             }
             throw failure;
         }
@@ -81,6 +87,7 @@ public final class BehaviorPlugin extends ExternalPlugin {
 
     @Override
     public void onDisable() {
+        active = false;
         if (!CoreAPI.isEnabled()) {
             return;
         }
@@ -90,23 +97,31 @@ public final class BehaviorPlugin extends ExternalPlugin {
             CoreAPI.unregisterCommand(command.getName());
         }
 
-        var contexts = CoreAPI.botContextManager().allContexts();
-        for (var context : contexts) {
-            var state = context.getAttachmentOrNull(BehaviorState.class);
-            if (state == null) {
-                continue;
-            }
-            if (releaseControls(context, state)) {
-                context.removeAttachment(BehaviorState.class);
-            } else {
-                LOGGER.info("Keeping pending behavior restoration state for Bot {}", context.getBotName());
+        for (var context : CoreAPI.botContextManager().allContexts()) {
+            if (!context.enqueueTask(BehaviorPlugin::releaseStateOnTick)) {
+                LOGGER.debug("Bot {} is closing; its BehaviorState will be disposed with the context", context.getBotName());
             }
         }
-        LOGGER.info("sf-behavior disabled and detached Bot states");
+        LOGGER.info("sf-behavior disabled; queued Bot-thread state restoration");
+    }
+
+    private static void releaseStateOnTick(BotContext context) {
+        if (context == null || context.isClosed()) {
+            return;
+        }
+        var state = context.getAttachmentOrNull(BehaviorState.class);
+        if (state == null) {
+            return;
+        }
+        if (releaseControls(context, state)) {
+            context.removeAttachment(BehaviorState.class);
+        } else if (!context.enqueueTask(BehaviorPlugin::releaseStateOnTick)) {
+            LOGGER.debug("Bot {} closed while BehaviorState restoration was pending", context.getBotName());
+        }
     }
 
     private void onBotTick(BotContext context) {
-        if (!CoreAPI.isEnabled() || context.isClosed()) {
+        if (!active || !CoreAPI.isEnabled() || context.isClosed()) {
             return;
         }
 

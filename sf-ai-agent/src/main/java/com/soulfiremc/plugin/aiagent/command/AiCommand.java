@@ -35,16 +35,39 @@ public final class AiCommand implements TypedSubCommand {
     @Override
     public void execute(BotContext context, CommandInvocation invocation) {
         List<String> args = invocation.positionalArguments();
-        if (args.isEmpty()) {
-            service.queueChatMessage(context, "Usage: #ai <question> | #ai clear");
+        final boolean thinkForThisTurn;
+        try {
+            thinkForThisTurn = isThinkingRequested(invocation);
+        } catch (IllegalArgumentException invalid) {
+            service.queueChatMessage(context, "Usage: #ai --think <question> (or #ai --think=on|off <question>)");
             return;
         }
-        if (args.size() == 1 && args.getFirst().equalsIgnoreCase("clear")) {
+        if (args.isEmpty()) {
+            service.queueChatMessage(context, "Usage: #ai [--think] <question> | #ai clear");
+            return;
+        }
+        if (!thinkForThisTurn && args.size() == 1 && args.getFirst().equalsIgnoreCase("clear")) {
             service.clearConversation(context);
             service.queueChatMessage(context, "AI conversation memory and this Bot's history were cleared.");
             return;
         }
         var prompt = String.join(" ", args).strip();
-        service.askAndReply(context, prompt);
+        service.askAndReply(context, prompt, thinkForThisTurn);
+    }
+
+    static boolean isThinkingRequested(CommandInvocation invocation) {
+        var option = invocation.option("think");
+        if (option.isEmpty()) {
+            return false;
+        }
+        var optionValue = option.orElseThrow().value();
+        if (optionValue.isEmpty()) {
+            return true;
+        }
+        return switch (optionValue.orElseThrow().toLowerCase(java.util.Locale.ROOT)) {
+            case "true", "on" -> true;
+            case "false", "off" -> false;
+            default -> throw new IllegalArgumentException("--think accepts only on or off");
+        };
     }
 }

@@ -167,6 +167,7 @@ public final class ElytraController {
             return true;
         }
         state.requestStop();
+        state.setRescueActive(false);
         if (context != null && !context.isClosed()) {
             clearOwnedControls(context, FLIGHT_OWNER, ActionPriority.ELYTRA_FLIGHT);
             clearOwnedControls(context, RESCUE_OWNER, ActionPriority.CRITICAL_SURVIVAL);
@@ -177,7 +178,12 @@ public final class ElytraController {
                 }
             }
         }
-        return !state.elytraRestorePending() && !state.rocketRestorePending();
+        return !state.elytraRestorePending()
+            && !state.elytraInventoryOperationPending()
+            && !state.elytraRestoreOperationPending()
+            && !state.rocketRestorePending()
+            && !state.rocketInventoryOperationPending()
+            && !state.rocketRestoreOperationPending();
     }
 
     private static boolean shouldStartRescue(ElytraState state, LocalPlayer player) {
