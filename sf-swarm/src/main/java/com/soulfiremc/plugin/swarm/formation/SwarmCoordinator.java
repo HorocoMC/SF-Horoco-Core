@@ -1,0 +1,267 @@
+package com.soulfiremc.plugin.swarm.formation;
+
+import com.soulfiremc.plugin.behavior.api.BehaviorAPI;
+import com.soulfiremc.plugin.behavior.controller.MovementHelper;
+import com.soulfiremc.plugin.behavior.state.BehaviorMode;
+import com.soulfiremc.plugin.behavior.state.BehaviorState;
+import com.soulfiremc.plugin.swarm.api.SwarmAPI;
+import com.soulfiremc.plugin.swarm.state.SwarmGlobalConfig;
+import com.soulfiremc.plugin.swarm.state.SwarmRole;
+import com.soulfiremc.plugin.swarm.state.SwarmState;
+import com.soulfiremc.server.bot.BotConnection;
+import com.soulfiremc.sfcore.api.CoreAPI;
+import com.soulfiremc.sfcore.api.context.ActionPriority;
+import com.soulfiremc.sfcore.api.context.BotContext;
+import com.soulfiremc.sfcore.api.math.EntityFinder;
+import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.world.entity.player.Player;
+
+/** O(1) Bot-local tick controller backed by the slow-path compiled N-tier tree. */
+public final class SwarmCoordinator {
+    public static final String FORMATION_OWNER_ID = "sf-swarm:formation";
+    private static final long POSITION_PUBLISH_INTERVAL_NANOS = 100_000_000L;
+    private static final double ARRIVAL_DISTANCE_SQUARED = 2.25D;
+    private static final double MAX_HORIZONTAL_COORDINATE = 30_000_000.0D;
+    private static final float MAX_ROTATION_DEGREES_PER_TICK = 5.0F;
+    private static final SwarmGlobalConfig GLOBAL = SwarmGlobalConfig.getInstance();
+
+    private SwarmCoordinator() {
+    }
+
+    /** Called once per ready Bot tick from sf-core's serialized event bus. */
+    public static void tick(BotContext context) {
+        if (context == null || context.isClosed() || !CoreAPI.isEnabled()) {
+            return;
+        }
+
+        final BotConnection bot;
+        try {
+            bot = context.connection();
+        } catch (IllegalStateException closedDuringTick) {
+            return;
+        }
+        var existingState = context.getAttachmentOrNull(SwarmState.class);
+        if (bot.isDisconnecting()) {
+            releaseFormation(context, existingState);
+            return;
+        }
+
+        var configuration = GLOBAL.treeConfiguration();
+        if (!configuration.active()) {
+            stopInactiveState(context, existingState);
+            return;
+        }
+
+        var minecraft = bot.minecraft();
+        LocalPlayer player = minecraft == null ? null : minecraft.player;
+        if (player == null || player.isRemoved()) {
+            releaseFormation(context, existingState);
+            return;
+        }
+
+        final SwarmState state;
+        try {
+            state = SwarmAPI.getState(context);
+        } catch (IllegalStateException closedDuringTick) {
+            return;
+        }
+        var nowNanos = System.nanoTime();
+        var worldKey = state.worldKey(player.level().dimension());
+        if (state.shouldPublishPosition(nowNanos, POSITION_PUBLISH_INTERVAL_NANOS)) {
+            GLOBAL.observeBotPosition(context.getBotName(), player.getX(), player.getY(), player.getZ(),
+                player.getYRot(), worldKey, player.getUUID(), nowNanos);
+        }
+
+        var tree = GLOBAL.compiledTree();
+        if (!GLOBAL.isCompiledTreeCurrent(tree)) {
+            releaseFormation(context, state);
+            return;
+        }
+        if (state.treeGeneration() != tree.generation()) {
+            var botKey = state.normalizedBotName(context.getBotName());
+            var member = tree.membersByNormalizedName().get(botKey);
+            state.applyCompiledMember(member, tree.generation());
+        }
+        if (state.role() == SwarmRole.NONE) {
+            stopSwarmCommand(context, state);
+            releaseFormation(context, state);
+            state.clearAnchor();
+            state.clearTarget();
+            return;
+        }
+        if (state.isCharging()) {
+            releaseFormation(context, state);
+            state.clearAnchor();
+            return;
+        }
+
+        var parentName = state.parentName();
+        var parentKey = state.normalizedParentName();
+        if (parentName == null || parentKey == null
+            || !resolveParentAnchor(state, player, worldKey, tree,
+                context.resourceLock().currentTick(), nowNanos)) {
+            state.clearAnchor();
+            state.clearTarget();
+            state.incrementTargetLostTicks();
+            releaseFormation(context, state);
+            return;
+        }
+
+        var target = state.positionScratch();
+        try {
+            FormationSlotCalculator.toWorldPosition(
+                state.offsetScratch().set(state.offsetRight(), state.offsetBack()),
+                state.anchorX(),
+                state.anchorY(),
+                state.anchorZ(),
+                state.anchorYaw(),
+                target);
+        } catch (IllegalArgumentException invalidGeometry) {
+            state.clearTarget();
+            releaseFormation(context, state);
+            return;
+        }
+        if (Math.abs(target.x()) > MAX_HORIZONTAL_COORDINATE
+            || Math.abs(target.z()) > MAX_HORIZONTAL_COORDINATE) {
+            state.clearTarget();
+            releaseFormation(context, state);
+            return;
+        }
+
+        state.setTarget(target.x(), target.y(), target.z());
+        var distanceSquared = player.distanceToSqr(target.x(), target.y(), target.z());
+        BehaviorState behaviorState;
+        try {
+            behaviorState = BehaviorAPI.getState(context);
+        } catch (IllegalStateException closedDuringTick) {
+            releaseFormation(context, state);
+            return;
+        }
+        if (distanceSquared <= ARRIVAL_DISTANCE_SQUARED) {
+            releaseFormation(context, state);
+            return;
+        }
+
+        var accepted = MovementHelper.moveToward(
+            context,
+            behaviorState,
+            player,
+            target.x(),
+            target.y(),
+            target.z(),
+            distanceSquared > 144.0D,
+            behaviorState.rotationScratch(),
+            MAX_ROTATION_DEGREES_PER_TICK,
+            ActionPriority.SWARM_FORMATION,
+            FORMATION_OWNER_ID);
+        if (accepted) {
+            state.markMovementActive();
+        } else if (state.takeMovementActive()) {
+            MovementHelper.clearInputIfOwned(
+                context, behaviorState, ActionPriority.SWARM_FORMATION, FORMATION_OWNER_ID);
+        }
+    }
+
+    /** Releases this Bot's formation movement and rotation leases at most once per active movement. */
+    public static void releaseFormation(BotContext context, SwarmState state) {
+        if (state == null || !state.takeMovementActive() || context == null || context.isClosed()) {
+            return;
+        }
+        var behaviorState = context.getAttachmentOrNull(BehaviorState.class);
+        MovementHelper.clearInputIfOwned(
+            context, behaviorState, ActionPriority.SWARM_FORMATION, FORMATION_OWNER_ID);
+    }
+
+    /** Stops only a combat behavior that this swarm explicitly launched for the Bot. */
+    public static void stopSwarmCommand(BotContext context, SwarmState state) {
+        if (state == null) {
+            return;
+        }
+        var targetName = state.swarmChargeTarget();
+        if (!state.takeSwarmCharge() || context == null || context.isClosed()) {
+            return;
+        }
+        var behaviorState = context.getAttachmentOrNull(BehaviorState.class);
+        if (behaviorState != null && behaviorState.mode() == BehaviorMode.ATTACK
+            && targetName != null && targetName.equalsIgnoreCase(behaviorState.targetName())) {
+            behaviorState.stopBehavior();
+        }
+    }
+
+    private static void stopInactiveState(BotContext context, SwarmState state) {
+        if (state == null) {
+            return;
+        }
+        stopSwarmCommand(context, state);
+        releaseFormation(context, state);
+        state.clearAssignment(Long.MIN_VALUE);
+        state.clearAnchor();
+        state.clearTarget();
+    }
+
+    private static boolean resolveParentAnchor(
+        SwarmState state,
+        LocalPlayer player,
+        String worldKey,
+        SwarmTreeCompiler.CompiledTree tree,
+        long currentTick,
+        long nowNanos
+    ) {
+        var snapshot = GLOBAL.positionForNormalizedKey(state.normalizedParentName(), worldKey, nowNanos);
+        if (snapshot != null && snapshot.playerUuid() != null) {
+            state.setParentPlayerUuid(snapshot.playerUuid());
+        }
+        var parent = findVisibleParent(state, player, currentTick);
+        if (parent != null) {
+            if (state.normalizedParentName().equals(tree.commanderKey())) {
+                GLOBAL.observeCommanderPositionNormalized(
+                    state.parentName(),
+                    state.normalizedParentName(),
+                    parent.getX(),
+                    parent.getY(),
+                    parent.getZ(),
+                    parent.getYRot(),
+                    worldKey,
+                    parent.getUUID(),
+                    nowNanos);
+            }
+            var smoothedYaw = GLOBAL.smoothedYawForNormalizedKey(
+                state.normalizedParentName(), parent.getYRot(), nowNanos);
+            state.setAnchor(parent.getX(), parent.getY(), parent.getZ(), smoothedYaw);
+            return state.hasAnchor();
+        }
+
+        if (snapshot == null) {
+            state.clearAnchor();
+            return false;
+        }
+        state.setAnchor(snapshot.x(), snapshot.y(), snapshot.z(), snapshot.yaw());
+        return state.hasAnchor();
+    }
+
+    private static Player findVisibleParent(SwarmState state, LocalPlayer self, long currentTick) {
+        var cachedUuid = state.parentPlayerUuid();
+        if (cachedUuid != null && self.level() instanceof ClientLevel clientLevel) {
+            var cached = clientLevel.getPlayerByUUID(cachedUuid);
+            if (isValidParent(cached, self)) {
+                return cached;
+            }
+            state.clearParentPlayerUuid();
+        }
+        if (!state.shouldLookupParentByName(currentTick)) {
+            return null;
+        }
+        var visible = EntityFinder.findOnlinePlayerOrNull(self, state.parentName());
+        if (!isValidParent(visible, self)) {
+            return null;
+        }
+        state.setParentPlayerUuid(visible.getUUID());
+        return visible;
+    }
+
+    private static boolean isValidParent(Player target, LocalPlayer self) {
+        return target != null && target != self && target.level() == self.level()
+            && !target.isRemoved() && target.isAlive() && target.getHealth() > 0.0F && !target.isSpectator();
+    }
+}

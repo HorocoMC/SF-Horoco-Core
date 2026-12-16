@@ -1,0 +1,7 @@
+dependencies {
+    compileOnly project(path: ":sf-core", configuration: "namedElements")
+    compileOnly project(path: ":sf-behavior", configuration: "namedElements")
+
+    testImplementation project(':sf-core')
+    testImplementation project(':sf-behavior')
+}

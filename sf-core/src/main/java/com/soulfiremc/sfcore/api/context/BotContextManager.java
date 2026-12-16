@@ -20,6 +20,7 @@ public final class BotContextManager {
 
     private final ConcurrentMap<BotConnection, BotContext> contexts = new ConcurrentHashMap<>();
     private final AtomicLong nextSweepAtNanos = new AtomicLong();
+    private final AtomicLong membershipRevision = new AtomicLong();
     private volatile boolean acceptingContexts;
 
     private BotContextManager() {
@@ -46,8 +47,24 @@ public final class BotContextManager {
         Objects.requireNonNull(bot, "bot must not be null");
         while (true) {
             ensureAccepting(bot);
-            var context = contexts.compute(bot, (connection, current) ->
-                current == null || current.isClosed() ? new BotContext(connection) : current);
+            var context = contexts.get(bot);
+            if (context == null) {
+                var created = new BotContext(bot);
+                var existing = contexts.putIfAbsent(bot, created);
+                if (existing == null) {
+                    membershipRevision.incrementAndGet();
+                    context = created;
+                } else {
+                    context = existing;
+                }
+            } else if (context.isClosed()) {
+                var replacement = new BotContext(bot);
+                if (!contexts.replace(bot, context, replacement)) {
+                    continue;
+                }
+                membershipRevision.incrementAndGet();
+                context = replacement;
+            }
 
             if (!acceptingContexts) {
                 remove(bot);
@@ -84,6 +101,7 @@ public final class BotContextManager {
         if (context == null) {
             return Optional.empty();
         }
+        membershipRevision.incrementAndGet();
         context.close();
         return Optional.of(context);
     }
@@ -98,6 +116,11 @@ public final class BotContextManager {
         if (event != null && event.connection() != null) {
             remove(event.connection());
         }
+    }
+
+    /** Monotonic, allocation-free fingerprint of context additions/removals for slow-path compilers. */
+    public long membershipRevision() {
+        return membershipRevision.get();
     }
 
     /** Returns an immutable snapshot of currently active contexts. */
@@ -156,6 +179,9 @@ public final class BotContextManager {
                 removed++;
             }
         }
+        if (removed > 0) {
+            membershipRevision.incrementAndGet();
+        }
         return removed;
     }
 
@@ -182,12 +208,17 @@ public final class BotContextManager {
 
     /** Removes and closes all currently visible contexts without stopping the manager. */
     public void clear() {
+        var removed = false;
         for (var entry : contexts.entrySet()) {
             var bot = entry.getKey();
             var context = entry.getValue();
             if (contexts.remove(bot, context)) {
                 context.close();
+                removed = true;
             }
+        }
+        if (removed) {
+            membershipRevision.incrementAndGet();
         }
     }
 

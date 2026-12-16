@@ -41,7 +41,25 @@ public final class MovementHelper {
         boolean shift,
         boolean sprint
     ) {
-        if (!acquireMovement(context)) {
+        return setInput(context, state, forward, backward, left, right, jump, shift, sprint,
+            ActionPriority.COMBAT_FOLLOW, OWNER_ID);
+    }
+
+    /** Sets input under the caller's shared-resource priority and stable owner identity. */
+    public static boolean setInput(
+        BotContext context,
+        BehaviorState state,
+        boolean forward,
+        boolean backward,
+        boolean left,
+        boolean right,
+        boolean jump,
+        boolean shift,
+        boolean sprint,
+        ActionPriority priority,
+        String ownerId
+    ) {
+        if (!acquireMovement(context, priority, ownerId)) {
             return false;
         }
         var bot = context.connection();
@@ -51,7 +69,7 @@ public final class MovementHelper {
             context, state, player, forward, backward, left, right)) {
             bot.controlState().resetAll();
             state.updateMovementProgress(0.0D, 0.0D, false);
-            context.resourceLock().release(BotResourceLock.ResourceType.MOVEMENT, OWNER_ID);
+            context.resourceLock().release(BotResourceLock.ResourceType.MOVEMENT, ownerId);
             return false;
         }
 
@@ -68,15 +86,57 @@ public final class MovementHelper {
 
     /** Resets behavior-owned controls without clobbering a higher-priority flight action. */
     public static void clearInput(BotContext context, BehaviorState state) {
+        clearInput(context, state, ActionPriority.COMBAT_FOLLOW, OWNER_ID);
+    }
+
+    /** Resets controls while holding or preempting only the caller's declared movement priority. */
+    public static void clearInput(
+        BotContext context,
+        BehaviorState state,
+        ActionPriority priority,
+        String ownerId
+    ) {
         if (state != null) {
             state.updateMovementProgress(0.0D, 0.0D, false);
         }
-        if (!acquireMovement(context)) {
+        if (!acquireMovement(context, priority, ownerId)) {
             return;
         }
         context.connection().controlState().resetAll();
-        context.resourceLock().release(BotResourceLock.ResourceType.MOVEMENT, OWNER_ID);
-        context.resourceLock().release(BotResourceLock.ResourceType.ROTATION, OWNER_ID);
+        context.resourceLock().release(BotResourceLock.ResourceType.MOVEMENT, ownerId);
+        context.resourceLock().release(BotResourceLock.ResourceType.ROTATION, ownerId);
+    }
+
+    /**
+     * Releases this owner's leases and clears movement controls only if it still owns movement.
+     * Repeated calls are idempotent and cannot reset controls belonging to flight or survival.
+     */
+    public static boolean clearInputIfOwned(
+        BotContext context,
+        BehaviorState state,
+        ActionPriority priority,
+        String ownerId
+    ) {
+        if (context == null || context.isClosed() || priority == null || ownerId == null || ownerId.isBlank()) {
+            return false;
+        }
+        var lock = context.resourceLock();
+        var ownsMovement = lock.isOwnedBy(BotResourceLock.ResourceType.MOVEMENT, ownerId);
+        var ownsRotation = lock.isOwnedBy(BotResourceLock.ResourceType.ROTATION, ownerId);
+        if (!ownsMovement && !ownsRotation) {
+            return false;
+        }
+        if (state != null) {
+            state.updateMovementProgress(0.0D, 0.0D, false);
+        }
+        if (ownsMovement) {
+            context.connection().controlState().resetAll();
+            lock.release(BotResourceLock.ResourceType.MOVEMENT, ownerId);
+        }
+        if (ownsRotation) {
+            lock.release(BotResourceLock.ResourceType.ROTATION, ownerId);
+        }
+        return true;
     }
 
     /** Turns toward a point, capped per tick, and returns the squared remaining angular error. */
@@ -103,7 +163,25 @@ public final class MovementHelper {
         ActionPriority priority,
         String ownerId
     ) {
+        return faceToward(context, player, targetX, targetEyeY, targetZ, scratch,
+            priority, ownerId, MAX_ROTATION_DEGREES_PER_TICK);
+    }
+
+    /** Turns toward a point with an explicit per-tick cap and shared-resource priority. */
+    public static float faceToward(
+        BotContext context,
+        LocalPlayer player,
+        double targetX,
+        double targetEyeY,
+        double targetZ,
+        RotationAngles.Mutable scratch,
+        ActionPriority priority,
+        String ownerId,
+        float maxDegreesPerTick
+    ) {
         if (context == null || context.isClosed() || player == null || scratch == null
+            || priority == null || ownerId == null || ownerId.isBlank()
+            || !Float.isFinite(maxDegreesPerTick) || maxDegreesPerTick <= 0.0F
             || !context.resourceLock().tryAcquire(
                 BotResourceLock.ResourceType.ROTATION, ownerId, priority)) {
             return Float.POSITIVE_INFINITY;
@@ -119,9 +197,9 @@ public final class MovementHelper {
         var yawDelta = wrapDegrees(scratch.yaw() - currentYaw);
         var pitchDelta = scratch.pitch() - currentPitch;
         var deltaSquared = yawDelta * yawDelta + pitchDelta * pitchDelta;
-        var maxDeltaSquared = MAX_ROTATION_DEGREES_PER_TICK * MAX_ROTATION_DEGREES_PER_TICK;
+        var maxDeltaSquared = maxDegreesPerTick * maxDegreesPerTick;
         if (deltaSquared > maxDeltaSquared) {
-            var scale = MAX_ROTATION_DEGREES_PER_TICK / (float) Math.sqrt(deltaSquared);
+            var scale = maxDegreesPerTick / (float) Math.sqrt(deltaSquared);
             yawDelta *= scale;
             pitchDelta *= scale;
         }
@@ -238,14 +316,27 @@ public final class MovementHelper {
         boolean sprint,
         boolean jump
     ) {
+        moveForward(context, state, player, sprint, jump, ActionPriority.COMBAT_FOLLOW, OWNER_ID);
+    }
+
+    /** Moves under the caller's action priority and reports whether movement input was accepted. */
+    public static boolean moveForward(
+        BotContext context,
+        BehaviorState state,
+        LocalPlayer player,
+        boolean sprint,
+        boolean jump,
+        ActionPriority priority,
+        String ownerId
+    ) {
         if (context == null || context.isClosed() || state == null || player == null
-            || !acquireMovement(context)) {
-            return;
+            || !acquireMovement(context, priority, ownerId)) {
+            return false;
         }
         var sidestep = state.updateMovementProgress(player.getX(), player.getZ(), true);
         var recoveryJump = state.consumeStuckJumpRequest();
-        setInput(context, state, true, false, sidestep < 0, sidestep > 0,
-            jump || recoveryJump, false, sprint);
+        return setInput(context, state, true, false, sidestep < 0, sidestep > 0,
+            jump || recoveryJump, false, sprint, priority, ownerId);
     }
 
     /** Turns toward a destination and moves forward with obstacle jumps and stall recovery. */
@@ -259,11 +350,33 @@ public final class MovementHelper {
         boolean sprint,
         RotationAngles.Mutable scratch
     ) {
-        if (player == null) {
-            return;
+        moveToward(context, state, player, targetX, targetEyeY, targetZ, sprint, scratch,
+            MAX_ROTATION_DEGREES_PER_TICK, ActionPriority.COMBAT_FOLLOW, OWNER_ID);
+    }
+
+    /** Turns and moves using the supplied cap and priority; useful for lower-priority formations. */
+    public static boolean moveToward(
+        BotContext context,
+        BehaviorState state,
+        LocalPlayer player,
+        double targetX,
+        double targetEyeY,
+        double targetZ,
+        boolean sprint,
+        RotationAngles.Mutable scratch,
+        float maxDegreesPerTick,
+        ActionPriority priority,
+        String ownerId
+    ) {
+        if (context == null || context.isClosed() || player == null) {
+            return false;
         }
-        faceToward(context, player, targetX, targetEyeY, targetZ, scratch);
-        moveForward(context, state, player, sprint, player.horizontalCollision);
+        var remainingAngle = faceToward(context, player, targetX, targetEyeY, targetZ,
+            scratch, priority, ownerId, maxDegreesPerTick);
+        if (!Float.isFinite(remainingAngle)) {
+            return false;
+        }
+        return moveForward(context, state, player, sprint, player.horizontalCollision, priority, ownerId);
     }
 
     /**
@@ -333,9 +446,13 @@ public final class MovementHelper {
     }
 
     private static boolean acquireMovement(BotContext context) {
-        return context != null && !context.isClosed()
+        return acquireMovement(context, ActionPriority.COMBAT_FOLLOW, OWNER_ID);
+    }
+
+    private static boolean acquireMovement(BotContext context, ActionPriority priority, String ownerId) {
+        return context != null && !context.isClosed() && priority != null && ownerId != null && !ownerId.isBlank()
             && context.resourceLock().tryAcquire(
-                BotResourceLock.ResourceType.MOVEMENT, OWNER_ID, ActionPriority.COMBAT_FOLLOW);
+                BotResourceLock.ResourceType.MOVEMENT, ownerId, priority);
     }
 
     private static double clamp(double value, double min, double max) {

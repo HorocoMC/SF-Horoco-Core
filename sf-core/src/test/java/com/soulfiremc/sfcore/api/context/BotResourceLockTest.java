@@ -47,6 +47,16 @@ class BotResourceLockTest {
     }
 
     @Test
+    void sharedPriorityBandsRemainOrderedAtTheRequiredValues() {
+        assertEquals(100, ActionPriority.CRITICAL_SURVIVAL.value());
+        assertEquals(80, ActionPriority.ELYTRA_FLIGHT.value());
+        assertEquals(60, ActionPriority.EAT_FOOD.value());
+        assertEquals(40, ActionPriority.SHIELD_BLOCK.value());
+        assertEquals(30, ActionPriority.SWARM_FORMATION.value());
+        assertEquals(20, ActionPriority.COMBAT_FOLLOW.value());
+    }
+
+    @Test
     void resourcesAreIndependentAndClearDropsEveryLease() {
         var lock = new BotResourceLock();
         assertTrue(lock.tryAcquire(BotResourceLock.ResourceType.MOVEMENT, "flight", ActionPriority.ELYTRA_FLIGHT));
