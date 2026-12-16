@@ -1,6 +1,7 @@
 package com.soulfiremc.sfcore;
 
 import com.soulfiremc.sfcore.api.CoreAPI;
+import com.soulfiremc.sfcore.api.command.CommandManager;
 import com.soulfiremc.sfcore.api.command.ISubCommand;
 import com.soulfiremc.sfcore.api.context.BotContext;
 import org.junit.jupiter.api.AfterEach;
@@ -19,6 +20,8 @@ class CorePluginLifecycleTest {
     @AfterEach
     void stopCoreRuntime() {
         CoreRuntime.disable();
+        // Keep the singleton command registry in the baseline state expected by other unit tests.
+        CommandManager.getInstance().restoreBuiltInCommands();
     }
 
     @Test
