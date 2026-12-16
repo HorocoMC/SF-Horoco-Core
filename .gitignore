@@ -46,3 +46,7 @@ gradle-app.setting
 out/
 
 temp/
+
+# AI provider configuration contains a plaintext API key.
+config/sf-ai-agent.json
+config/sf-ai-agent-*.json.tmp

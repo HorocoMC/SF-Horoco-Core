@@ -1,0 +1,99 @@
+package com.soulfiremc.plugin.aiagent;
+
+import com.soulfiremc.plugin.aiagent.api.AiAgentAPI;
+import com.soulfiremc.plugin.aiagent.command.AiCommand;
+import com.soulfiremc.plugin.aiagent.command.AiConfigCommand;
+import com.soulfiremc.plugin.aiagent.config.AiAgentService;
+import com.soulfiremc.server.api.ExternalPlugin;
+import com.soulfiremc.server.api.PluginInfo;
+import com.soulfiremc.server.api.ServerContext;
+import com.soulfiremc.server.api.event.bot.ChatMessageReceiveEvent;
+import com.soulfiremc.sfcore.api.CoreAPI;
+import com.soulfiremc.sfcore.api.command.ISubCommand;
+import net.lenni0451.lambdaevents.EventHandler;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+/** AI agent plugin entry point; companion plugin APIs are linked only after presence checks. */
+public final class AiAgentPlugin extends ExternalPlugin {
+    private static final Logger LOGGER = LoggerFactory.getLogger(AiAgentPlugin.class);
+
+    private volatile AiAgentService service;
+    private volatile ISubCommand[] commands = new ISubCommand[0];
+
+    public AiAgentPlugin() {
+        super(new PluginInfo(
+            "sf-ai-agent",
+            "1.0.0",
+            "Asynchronous, provider-configurable AI agent with safe Bot, Elytra, and swarm actions.",
+            "SoulFire",
+            "AGPL-3.0-only",
+            "https://github.com/HorocoMC/SoulFire-Core"
+        ));
+    }
+
+    @Override
+    public synchronized void onEnable(ServerContext context) {
+        if (!CoreAPI.isEnabled()) {
+            throw new IllegalStateException("sf-core must be enabled before sf-ai-agent");
+        }
+        var created = new AiAgentService();
+        ISubCommand[] registeredCommands = {
+            new AiCommand(created),
+            new AiConfigCommand(created)
+        };
+        var registered = 0;
+        var installed = false;
+        try {
+            AiAgentAPI.install(created);
+            installed = true;
+            for (var command : registeredCommands) {
+                CoreAPI.registerCommand(command);
+                registered++;
+            }
+            service = created;
+            commands = registeredCommands;
+            LOGGER.info("sf-ai-agent enabled with #ai and #aiconfig; game-chat trigger is opt-in");
+        } catch (RuntimeException | Error failure) {
+            for (var index = 0; index < registered; index++) {
+                CoreAPI.unregisterCommand(registeredCommands[index].getName());
+            }
+            if (installed) {
+                AiAgentAPI.uninstall(created);
+            }
+            created.close();
+            throw failure;
+        }
+    }
+
+    @Override
+    public synchronized void onDisable() {
+        var current = service;
+        service = null;
+        var registeredCommands = commands;
+        commands = new ISubCommand[0];
+        if (CoreAPI.isEnabled()) {
+            for (var command : registeredCommands) {
+                CoreAPI.unregisterCommand(command.getName());
+            }
+        }
+        if (current != null) {
+            AiAgentAPI.uninstall(current);
+            current.close();
+        }
+        LOGGER.info("sf-ai-agent disabled");
+    }
+
+    @EventHandler
+    public void onChatMessage(ChatMessageReceiveEvent event) {
+        var current = service;
+        if (current == null || event == null || event.connection() == null || event.message() == null) {
+            return;
+        }
+        try {
+            current.onIncomingChat(event.connection(), event.parseToPlainText());
+        } catch (RuntimeException failure) {
+            LOGGER.debug("Ignored malformed or unavailable chat event for sf-ai-agent", failure);
+        }
+    }
+}

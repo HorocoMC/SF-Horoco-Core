@@ -1,0 +1,31 @@
+{
+  "schemaVersion": 1,
+  "id": "sf-ai-agent",
+  "version": "${version}",
+  "name": "sf-ai-agent",
+  "description": "${description}",
+  "authors": [
+    "SoulFire"
+  ],
+  "contact": {
+    "website": "https://github.com/HorocoMC/SoulFire-Core"
+  },
+  "license": "AGPL-3.0-only",
+  "environment": "client",
+  "entrypoints": {
+    "main": [
+      "com.soulfiremc.plugin.aiagent.AiAgentMod"
+    ]
+  },
+  "depends": {
+    "fabricloader": ">=0.19.5",
+    "minecraft": "26.3",
+    "soulfire": ">=2.10.10",
+    "sf-core": "*"
+  },
+  "suggests": {
+    "sf-behavior": "*",
+    "sf-elytra": "*",
+    "sf-swarm": "*"
+  }
+}

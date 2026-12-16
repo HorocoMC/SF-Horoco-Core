@@ -1,0 +1,11 @@
+dependencies {
+    compileOnly project(path: ':sf-core', configuration: 'namedElements')
+    compileOnly project(path: ':sf-behavior', configuration: 'namedElements')
+    compileOnly project(path: ':sf-elytra', configuration: 'namedElements')
+    compileOnly project(path: ':sf-swarm', configuration: 'namedElements')
+
+    testImplementation project(path: ':sf-core', configuration: 'namedElements')
+    testImplementation project(path: ':sf-behavior', configuration: 'namedElements')
+    testImplementation project(path: ':sf-elytra', configuration: 'namedElements')
+    testImplementation project(path: ':sf-swarm', configuration: 'namedElements')
+}

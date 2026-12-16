@@ -1,0 +1,95 @@
+package com.soulfiremc.plugin.aiagent.service;
+
+import com.soulfiremc.plugin.aiagent.api.AiAgentActionResult;
+import com.soulfiremc.sfcore.api.context.BotContext;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.Executor;
+
+/** Executes validated actions only via the owning Bot queue or the optional plugins' safe APIs. */
+public final class ActionDispatcher {
+    private static final Logger LOGGER = LoggerFactory.getLogger(ActionDispatcher.class);
+
+    private ActionDispatcher() {
+    }
+
+    public static CompletableFuture<List<AiAgentActionResult>> dispatch(
+        List<ValidatedAction> actions,
+        List<AiAgentActionResult> rejected,
+        BotContext context,
+        Executor virtualExecutor
+    ) {
+        var pending = new ArrayList<CompletableFuture<AiAgentActionResult>>(actions.size());
+        for (var action : actions) {
+            if ("noop".equals(action.type())) {
+                pending.add(CompletableFuture.completedFuture(new AiAgentActionResult(
+                    action.type(), "noop", action.reason().isBlank() ? "No game state changed." : action.reason())));
+                continue;
+            }
+            if (!OptionalPluginBridge.actionPluginInstalled(action.type())) {
+                pending.add(CompletableFuture.completedFuture(new AiAgentActionResult(
+                    action.type(), "unavailable", "The required optional plugin is not installed.")));
+                continue;
+            }
+            if (OptionalPluginBridge.isBotAction(action.type())) {
+                pending.add(queueBotAction(action, context));
+            } else if (OptionalPluginBridge.isSwarmAction(action.type())) {
+                pending.add(CompletableFuture.supplyAsync(() -> dispatchSwarm(action), virtualExecutor));
+            } else {
+                pending.add(CompletableFuture.completedFuture(new AiAgentActionResult(
+                    action.type(), "rejected", "No dispatcher is registered for this action.")));
+            }
+        }
+
+        var combined = CompletableFuture.allOf(pending.toArray(CompletableFuture<?>[]::new));
+        return combined.thenApply(ignored -> {
+            var result = new ArrayList<AiAgentActionResult>(rejected.size() + pending.size());
+            result.addAll(rejected);
+            for (var future : pending) {
+                result.add(future.join());
+            }
+            return List.copyOf(result);
+        });
+    }
+
+    private static CompletableFuture<AiAgentActionResult> queueBotAction(ValidatedAction action, BotContext context) {
+        if (context.isClosed()) {
+            return CompletableFuture.completedFuture(new AiAgentActionResult(
+                action.type(), "rejected", "Bot context is closed."));
+        }
+        var accepted = context.enqueueTask(tickContext -> {
+            try {
+                OptionalPluginBridge.dispatchBotAction(tickContext, action);
+            } catch (ReflectiveOperationException | RuntimeException | LinkageError failure) {
+                LOGGER.warn("Could not dispatch AI action {} for Bot {}", action.type(), tickContext.getBotName(), failure);
+            }
+        });
+        return CompletableFuture.completedFuture(new AiAgentActionResult(
+            action.type(), accepted ? "queued" : "rejected",
+            accepted ? "Queued on the Bot tick task queue." : "Bot task queue is closed."));
+    }
+
+    private static AiAgentActionResult dispatchSwarm(ValidatedAction action) {
+        try {
+            var detail = OptionalPluginBridge.dispatchSwarmAction(action);
+            return new AiAgentActionResult(action.type(), "queued", detail);
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError failure) {
+            var cause = failure instanceof CompletionException && failure.getCause() != null ? failure.getCause() : failure;
+            LOGGER.warn("Could not dispatch AI swarm action {}", action.type(), cause);
+            var detail = cause.getMessage();
+            if (detail == null || detail.isBlank()) {
+                detail = "The swarm API rejected the action.";
+            }
+            return new AiAgentActionResult(action.type(), "rejected", truncate(detail));
+        }
+    }
+
+    private static String truncate(String value) {
+        return value.length() > 240 ? value.substring(0, 237) + "..." : value;
+    }
+}
