@@ -17,9 +17,17 @@ public final class CoreAPI {
     private CoreAPI() {
     }
 
-    /** May be queried while the plugin is disabled. */
+    /**
+     * May be queried while plugins are loading. Returns true once sf-core has initialized its
+     * shared API during {@code onLoad}, before any plugin {@code onEnable} hooks run.
+     */
+    public static boolean isInitialized() {
+        return CoreRuntime.isInitialized();
+    }
+
+    /** Backward-compatible alias for API availability, which is established during onLoad. */
     public static boolean isEnabled() {
-        return CoreRuntime.isEnabled();
+        return isInitialized();
     }
 
     public static BotContext getBotContext(BotConnection bot) {
@@ -89,7 +97,7 @@ public final class CoreAPI {
 
     private static void requireEnabled() {
         if (!CoreRuntime.isEnabled()) {
-            throw new IllegalStateException("sf-core is not enabled; wait for the plugin onEnable lifecycle");
+            throw new IllegalStateException("sf-core API is not initialized; wait for the plugin onLoad lifecycle");
         }
     }
 }

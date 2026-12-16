@@ -1,6 +1,7 @@
 package com.soulfiremc.sfcore;
 
 import com.soulfiremc.server.api.ExternalPlugin;
+import com.soulfiremc.server.api.PluginContext;
 import com.soulfiremc.server.api.PluginInfo;
 import com.soulfiremc.server.api.ServerContext;
 import com.soulfiremc.server.api.event.bot.BotConnectionInitEvent;
@@ -32,7 +33,14 @@ public final class CorePlugin extends ExternalPlugin {
     }
 
     @Override
+    protected void onLoad(PluginContext context) {
+        // Prepare the shared API during mod registration so it is ready before any plugin onEnable.
+        CoreRuntime.initialize();
+    }
+
+    @Override
     public void onEnable(ServerContext context) {
+        // Idempotent safety net; dependent plugins may already have registered against CoreAPI.
         CoreRuntime.enable();
     }
 

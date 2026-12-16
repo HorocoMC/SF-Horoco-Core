@@ -29,13 +29,18 @@ public final class CoreRuntime {
     private CoreRuntime() {
     }
 
-    /** Returns whether sf-core has completed plugin startup and accepts API calls. */
-    public static boolean isEnabled() {
+    /** Returns whether sf-core initialized its API foundation and accepts API calls. */
+    public static boolean isInitialized() {
         return state == State.ENABLED;
     }
 
-    /** Called only by {@link CorePlugin} from SoulFire's plugin lifecycle. */
-    static synchronized void enable() {
+    /** Backward-compatible alias for {@link #isInitialized()}. */
+    public static boolean isEnabled() {
+        return isInitialized();
+    }
+
+    /** Initializes the shared API foundation during onLoad, before any plugin onEnable hook. */
+    static synchronized void initialize() {
         if (state == State.ENABLED) {
             return;
         }
@@ -50,13 +55,18 @@ public final class CoreRuntime {
             EventBus.getInstance().clearTickListeners();
             startContextSweeper();
             state = State.ENABLED;
-            LOGGER.info("sf-core runtime enabled");
+            LOGGER.info("sf-core API initialized during plugin load");
         } catch (RuntimeException | Error failure) {
             state = State.STOPPING;
             cleanupRegistriesAndContexts();
             state = State.DISABLED;
             throw failure;
         }
+    }
+
+    /** Rechecks initialization from onEnable; this is a no-op after the onLoad initialization. */
+    static synchronized void enable() {
+        initialize();
     }
 
     /** Called only by {@link CorePlugin} from SoulFire's plugin lifecycle. */

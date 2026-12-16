@@ -7,7 +7,8 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class CoreAPITest {
     @Test
-    void facadeFailsClearlyBeforePluginEnable() {
+    void facadeFailsClearlyBeforeCoreLoad() {
+        assertFalse(CoreAPI.isInitialized());
         assertFalse(CoreAPI.isEnabled());
         assertThrows(IllegalStateException.class, () -> CoreAPI.commandManager());
         assertThrows(IllegalStateException.class, () -> CoreAPI.registerTickListener(context -> { }));
