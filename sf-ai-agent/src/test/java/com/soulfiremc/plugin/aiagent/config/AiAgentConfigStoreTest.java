@@ -45,7 +45,7 @@ final class AiAgentConfigStoreTest {
             .zhipuThinkingDisabled(false)
             .build());
 
-        assertEquals("1234********abcd", snapshot.maskedApiKey());
+        assertEquals("1234********cdef", snapshot.maskedApiKey());
         assertTrue(snapshot.chatTriggerEnabled());
         assertFalse(snapshot.zhipuThinkingDisabled());
         assertEquals("Operator", snapshot.senderWhitelist().getFirst());
