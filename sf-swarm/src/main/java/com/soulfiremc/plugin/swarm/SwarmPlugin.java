@@ -25,7 +25,7 @@ public final class SwarmPlugin extends ExternalPlugin {
     public SwarmPlugin() {
         super(new PluginInfo(
             "sf-swarm",
-            "1.0.1",
+            "1.1.0",
             "N-tier Bot command trees, collision-aware formations, and swarm command control.",
             "SoulFire",
             "AGPL-3.0-only",
