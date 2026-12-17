@@ -1,64 +1,93 @@
 # SoulFire Plugins
 
 <p align="center">
-  <strong>Modular automation for SoulFire Bots</strong><br>
-  Per-Bot behavior · Elytra flight · N-tier formations · optional AI agent
+  <a href="https://github.com/HorocoMC/SF-Horoco-Core/releases/latest"><img src="docs/assets/soulfire-plugins-banner.svg" alt="SoulFire Plugins — modular automation for SoulFire Bots" width="100%"></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/HorocoMC/SF-Horoco-Core/actions/workflows/build.yml"><img src="https://github.com/HorocoMC/SF-Horoco-Core/actions/workflows/build.yml/badge.svg?branch=main" alt="Build status"></a>
-  &nbsp;·&nbsp; <a href="LICENSE">AGPL-3.0-only</a>
-  &nbsp;·&nbsp; Java 25
-  &nbsp;·&nbsp; Minecraft host API 26.3
+  <a href="https://github.com/HorocoMC/SF-Horoco-Core/releases/latest"><img src="https://img.shields.io/badge/Download-Latest-19201a?style=for-the-badge&amp;logo=github&amp;logoColor=white" alt="Download latest release"></a>
+  <a href="https://github.com/HorocoMC/SF-Horoco-Core/actions"><img src="https://img.shields.io/github/actions/workflow/status/HorocoMC/SF-Horoco-Core/build.yml?branch=main&amp;label=Build&amp;style=for-the-badge&amp;colorA=19201a&amp;colorB=298046" alt="Build status"></a>
+  <a href="https://github.com/HorocoMC/SF-Horoco-Core/releases/latest"><img src="https://img.shields.io/github/v/release/HorocoMC/SF-Horoco-Core?display_name=tag&amp;style=for-the-badge&amp;colorA=19201a&amp;colorB=298046" alt="Latest release"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-AGPL--3.0--only-19201a?style=for-the-badge" alt="AGPL-3.0-only license"></a>
+  <img src="https://img.shields.io/badge/Java-25-19201a?style=for-the-badge&amp;logo=openjdk&amp;logoColor=white" alt="Java 25">
 </p>
 
-Five focused Gradle modules, packaged as independent Fabric/SoulFire plugins. Install only the companions you need; their JARs do not bundle dependencies.
+<p align="center">
+  <strong>Composable, tick-safe automation for SoulFire.</strong><br>
+  Five independent plugins. Install only the capabilities you need.
+</p>
 
-**Explore:** [Modules](#modules) · [Quick start](#quick-start) · [Compatibility](#compatibility) · [Core services](#core-services) · [Behavior](#behavior-plugin) · [Elytra](#elytra-plugin) · [Swarm](#n-tier-swarm-plugin) · [AI agent](#ai-agent-plugin) · [Build](#build-and-test) · [License](#license)
+<p align="center">
+  <a href="#-quick-install">Install guide</a>
+  &nbsp;·&nbsp; <a href="#-compatibility">Compatibility</a>
+  &nbsp;·&nbsp; <a href="#-architecture">Architecture</a>
+  &nbsp;·&nbsp; <a href="#-command-reference">Commands</a>
+  &nbsp;·&nbsp; <a href="#-troubleshooting">Troubleshooting</a>
+  &nbsp;·&nbsp; <a href="#-build-from-source">Build from source</a>
+</p>
 
-## Modules
+## ✨ Highlights
 
-| Module | What it does | Install with |
-| --- | --- | --- |
-| 🧱 `sf-core` | Per-Bot contexts, lifecycle, command/event APIs, task queues, resource locks, inventory transactions, and math helpers | SoulFire |
-| 🤖 `sf-behavior` | Follow, navigation, combat, guard, and survival automation | `sf-core` |
-| 🪽 `sf-elytra` | Independent Elytra navigation, firework boosting, landing, and fall rescue | `sf-core` |
-| 🐝 `sf-swarm` | N-tier Bot trees, parent assignment, collision-aware formations, and subtree commands | `sf-core` + `sf-behavior` |
-| 🧠 `sf-ai-agent` | Provider-configurable AI requests and validated Bot, Elytra, and swarm actions | `sf-core`; other plugins are optional |
+- **Composable:** install only the plugins you use; optional AI integrations stay optional.
+- **Tick-safe:** per-Bot task queues serialize world mutations onto the correct thread.
+- **Resource-aware:** prioritized leases coordinate combat, movement, flight, and survival actions.
+- **Actionable:** install from the latest release, then use the command tables below as a quick reference.
 
-`sf-elytra` does not depend on `sf-behavior`. `sf-ai-agent` remains usable without any optional companion; unavailable actions are omitted from its prompt and rejected if requested. In a swarm, the configured commander is tier 0 and Bot tiers start at 1.
+## 📥 Quick install
 
-## Quick start
+1. Download `sf-core.jar` and the plugin JARs you want from the [latest release](https://github.com/HorocoMC/SF-Horoco-Core/releases/latest).
+2. Copy them into SoulFire's `minecraft/mods/` directory.
+3. Start SoulFire with the compatible versions listed under [Compatibility](#-compatibility).
 
-1. **Build** with a Java 25 JDK:
-   ```bash
-   ./gradlew clean build
-   ```
-2. **Install** the JARs you need from each module's `build/libs/` directory into SoulFire's `minecraft/mods/` directory.
-3. **Include dependencies:** install `sf-core` with `sf-behavior` or `sf-elytra`; install both `sf-core` and `sf-behavior` with `sf-swarm`; `sf-ai-agent` requires only `sf-core` and uses any other installed plugins opportunistically.
+| Plugin | What it adds | Required plugins | Latest JAR |
+| --- | --- | --- | --- |
+| `sf-core` | Per-Bot contexts, lifecycle, commands, events, task queues, resource locks, and inventory helpers | SoulFire host | [Download](https://github.com/HorocoMC/SF-Horoco-Core/releases/latest/download/sf-core.jar) |
+| `sf-behavior` | Follow, navigation, combat, guard, and survival automation | `sf-core` | [Download](https://github.com/HorocoMC/SF-Horoco-Core/releases/latest/download/sf-behavior.jar) |
+| `sf-elytra` | Elytra flight, landing, firework boosting, and fall rescue | `sf-core` | [Download](https://github.com/HorocoMC/SF-Horoco-Core/releases/latest/download/sf-elytra.jar) |
+| `sf-swarm` | N-tier Bot trees, parent assignment, formations, and subtree commands | `sf-core` + `sf-behavior` | [Download](https://github.com/HorocoMC/SF-Horoco-Core/releases/latest/download/sf-swarm.jar) |
+| `sf-ai-agent` | OpenAI-compatible chat and validated Bot actions | `sf-core`; other plugins are optional | [Download](https://github.com/HorocoMC/SF-Horoco-Core/releases/latest/download/sf-ai-agent.jar) |
 
-The build creates five independent JARs: `sf-core.jar`, `sf-behavior.jar`, `sf-elytra.jar`, `sf-swarm.jar`, and `sf-ai-agent.jar`. GitHub Actions builds the pinned SoulFire source, runs the tests, and checks that each JAR remains independently packaged.
+> **Keep plugin JARs on the same release.** Each module is packaged independently; companion JARs do not bundle one another. `sf-elytra` does not require `sf-behavior`. The AI agent can run without optional companions; their actions are only offered when the corresponding plugin is available.
 
-## Compatibility
+## 🧭 Architecture
+
+```mermaid
+flowchart LR
+    host["SoulFire host"] --> core["sf-core"]
+    core --> behavior["sf-behavior"]
+    core --> elytra["sf-elytra"]
+    core --> swarm["sf-swarm"]
+    behavior --> swarm
+    core --> agent["sf-ai-agent"]
+    behavior -. optional runtime API .-> agent
+    elytra -. optional runtime API .-> agent
+    swarm -. optional runtime API .-> agent
+```
+
+The configured swarm commander is tier 0; Bot tiers begin at 1. Dashed arrows show optional AI integrations, not installation requirements.
+
+## 🧩 Compatibility
 
 | Component | Version |
 | --- | --- |
-| Java toolchain | 25 |
-| SoulFire | 2.10.10 |
+| Java runtime and build toolchain | 25 |
+| SoulFire | 2.10.10+ |
 | Host Minecraft API | 26.3 |
-| Fabric Loader | 0.19.5 |
-| Fabric Loom | 1.19.7 |
-| Bot server protocol | 1.20.1+ through SoulFire/ViaVersion |
+| Fabric Loader | 0.19.5+ |
+| Fabric Loom | 1.19.7 (build only) |
+| Remote Bot server protocol | 1.20.1+ through SoulFire/ViaVersion |
 
-> **Host vs. Bot version:** plugins compile against SoulFire's Minecraft 26.3 host API. Each Bot's remote server protocol is selected separately through SoulFire/ViaVersion. Inventory actions use the host API `MultiPlayerGameMode.handleContainerInput(..., ContainerInput, ...)`.
+> **Host vs. Bot version:** These plugins compile against SoulFire's Minecraft 26.3 host API. Each Bot's remote server protocol is selected separately by SoulFire/ViaVersion. Inventory actions use the host API `MultiPlayerGameMode.handleContainerInput(..., ContainerInput, ...)`.
 
-## Core services
+## ⚙️ Runtime model
 
-Every Bot receives an isolated `BotContext`, tick-thread task queue, action-resource arbiter, and paced inventory transaction queue. Commands and API state changes are serialized onto that Bot's tick thread. Inventory transactions share a four-Bot-tick interval and emit at most one container click per tick.
+The shared `sf-core` runtime keeps automation isolated and predictable for each Bot:
 
-Resource leases are per Bot and expire unless renewed. Higher-priority actions can preempt lower-priority ones:
+- Commands and API state changes are serialized onto that Bot's tick thread.
+- Each Bot has its own task queue and renewable resource leases; higher-priority work can preempt lower-priority work.
+- Inventory transactions are paced across Bots: at most one container click per tick, with a shared four-Bot-tick interval.
 
-| Priority | Value | Typical use |
+| Resource priority | Value | Typical use |
 | --- | ---: | --- |
 | `CRITICAL_SURVIVAL` | 100 | Emergency survival actions |
 | `ELYTRA_FLIGHT` | 80 | Flight control |
@@ -67,7 +96,9 @@ Resource leases are per Bot and expire unless renewed. Higher-priority actions c
 | `SWARM_FORMATION` | 30 | Formation movement and rotation |
 | `COMBAT_FOLLOW` | 20 | Behavior movement |
 
-## Behavior plugin
+## 📖 Command reference
+
+### Behavior — `sf-behavior`
 
 Per-Bot controllers provide follow, goto, attack, guard, collision-box aiming, bounded rotation, stuck recovery, and ground/lava hazard checks. Survival automation manages shields, totems, and safe food use.
 
@@ -77,16 +108,17 @@ Per-Bot controllers provide follow, goto, attack, guard, collision-box aiming, b
 | `#goto <x> <y> <z>` | Navigate to coordinates |
 | `#attack <player>` | Attack a player target |
 | `#guard <player> [radius]` | Guard; default radius is 6 blocks |
-| `#stop` · `#status` | Stop behavior · show status |
+| `#stop` | Stop behavior |
+| `#status` | Show behavior status |
 | `#bconfig <setting> <on-or-off>` | Toggle `crit`, `totem`, or `eat` |
 | `#bconfig lowhp <health>` | Set the low-health totem threshold (default 10) |
 | `#bconfig return <health>` | Set the shield-return threshold (default 14) |
 
-Auto-eat filters harmful food and restores the prior hotbar/inventory arrangement. The shield controller reacts to nearby threats and yields to eating and higher-priority survival actions.
+Auto-eat filters harmful food and restores the previous hotbar/inventory arrangement. The shield controller reacts to nearby threats and yields to eating and higher-priority survival actions.
 
-## Elytra plugin
+### Elytra — `sf-elytra`
 
-`sf-elytra` equips an eligible Elytra, remembers the displaced chest item, steers toward a coordinate or player, and restores equipment after landing. Coordinate flights use a final landing flare; configurable fall rescue can take priority during emergencies.
+The plugin equips an eligible Elytra, remembers the displaced chest item, steers toward a coordinate or player, and restores equipment after landing. Coordinate flights use a final landing flare; configurable fall rescue can take priority during emergencies.
 
 | Command | Purpose |
 | --- | --- |
@@ -100,11 +132,11 @@ Auto-eat filters harmful food and restores the prior hotbar/inventory arrangemen
 | `#elytraconfig distance <2..64>` | Set obstacle-lookahead distance |
 | `#elytraconfig rescue <altitude> <fall-distance>` | Configure fall rescue |
 
-## N-tier swarm plugin
+### Swarm — `sf-swarm`
 
-`sf-swarm` compiles a deterministic tree from tier configuration, online Bots, and validated parent overrides. Tiers accept target counts or named rosters. On disconnect, Bots are reassigned deterministically; valid overrides return when their parent reconnects. SQUARE, LINE, COLUMN, and WEDGE layouts reserve space for child subtrees. Followers use same-world parent positions, cached UUIDs, smoothed yaw, and a five-degree-per-tick rotation cap.
+The swarm plugin compiles a deterministic Bot tree from tier settings, online Bots, and validated parent overrides. Tiers accept target counts or named rosters. On disconnect, Bots are reassigned deterministically; valid overrides return when their parent reconnects. `SQUARE`, `LINE`, `COLUMN`, and `WEDGE` layouts reserve space for child subtrees. Followers use same-world parent positions, cached UUIDs, smoothed yaw, and a five-degree-per-tick rotation cap.
 
-`SwarmAPI.snapshot()` retains the compact status view. `SwarmAPI.treeSnapshot()` exposes immutable commander, tier, parent, layout, validation-warning, and position data. Cross-Bot charge, reform, and stop requests run through each Bot's tick queue.
+`SwarmAPI.snapshot()` provides a compact status view. `SwarmAPI.treeSnapshot()` exposes immutable commander, tier, parent, layout, validation-warning, and position data. Cross-Bot charge, reform, and stop requests run through each Bot's tick queue.
 
 **Roster rules:** titles are one token; named rosters are comma-separated. A numeric `count` sets an automatic tier target, `all` assigns remaining Bots to that tier, and a name list pins Bots while retaining disconnect failover.
 
@@ -115,46 +147,69 @@ Auto-eat filters harmful food and restores the prior hotbar/inventory arrangemen
 | `#swarm assign <bot> <parent>` | Set an override; use `auto` to clear it |
 | `#swarm launch` | Resume the configured tree |
 | `#swarm shape <shape>` | Choose square, line, column, or wedge (`formation` is an alias) |
-| `#swarm attack <target> [subtree-root]` | Attack a subtree; commander defaults to the whole tree, other Bots to their own subtree |
+| `#swarm attack <target> [subtree-root]` | Attack a subtree; the commander defaults to the whole tree, other Bots to their own subtree |
 | `#swarm charge <target> [subtree-root]` | Alias for `attack` |
 | `#swarm reform [subtree-root]` | Stop subtree behavior and return it to formation |
-| `#swarm status` · `#swarm stop` | Show the tree · stop formation and swarm-launched charges |
+| `#swarm status` | Show the tree |
+| `#swarm stop` | Stop formation and swarm-launched charges |
 
-## AI agent plugin
+### 🤖 AI agent — `sf-ai-agent`
 
-`sf-ai-agent` uses Java 25 `HttpClient`, virtual threads, and Gson to talk to OpenAI-compatible chat-completion endpoints. Connections time out after 5 seconds; the fixed 15-second request deadline covers response headers and full body reading, with responses capped at 128 KiB. Closing the service terminates its request executor. It captures world/player state on the Bot tick thread (nearest 15 players), keeps up to six turns per Bot, parses JSON (including `<think>` blocks, fenced JSON, and surrounding prose), validates every proposed action, and dispatches companion actions through their safe APIs or Bot tick queues. At most two model requests run concurrently; duplicate sender/message chat triggers are globally suppressed for 2.5 seconds. Optional behavior, Elytra, and swarm APIs are late-bound, so any of those plugins may be absent.
+The AI agent uses Java 25 `HttpClient`, virtual threads, and Gson with OpenAI-compatible chat-completion endpoints. Actions are parsed, validated, and dispatched through companion APIs or the Bot tick queue; unavailable companions are late-bound and remain optional.
+
+| Guardrail | Behavior |
+| --- | --- |
+| Connection timeout | 5 seconds |
+| Full request deadline | 15 seconds, including response body reading |
+| Response size limit | 128 KiB |
+| Model concurrency | At most 2 requests at once |
+| Per-Bot conversation | Up to 6 turns; context captured on the Bot tick thread (nearest 15 players) |
+| Chat deduplication | Same sender/message suppressed globally for 2.5 seconds |
+
+The response parser accepts JSON surrounded by prose, fenced JSON, or `<think>` blocks. If a provider rejects optional `response_format` or `thinking` fields, the client retries once without them.
 
 | Command | Purpose |
 | --- | --- |
-| `#ai [--think] <question>` | Ask the AI agent for an answer or a validated action; `--think` enables reasoning for this request only |
-| `#ai clear` | Clear that Bot's six-turn memory and history entries |
+| `#ai [--think] <question>` | Ask a question or request a validated action; `--think` enables reasoning for this request only |
+| `#ai clear` | Clear this Bot's six-turn memory and history entries |
 | `#aiconfig status` | Show provider settings; the API key is masked |
-| `#aiconfig preset <openai|openrouter|groq|ollama|zhipu>` | Select an OpenAI-compatible provider preset; Zhipu uses `https://open.bigmodel.cn/api/paas/v4/chat/completions` and `glm-4.7-flash` |
-| `#aiconfig <provider|endpoint|model|key|temperature> <value>` · `timeout 15` | Configure the provider; response timeout is fixed at 15 seconds |
-| `#aiconfig zhipu-thinking-disabled <on|off>` | Toggle Zhipu's explicit `thinking: {"type":"disabled"}` request option (on by default for `bigmodel.cn`) |
+| `#aiconfig preset <openai|openrouter|groq|ollama|zhipu>` | Select a provider preset |
+| `#aiconfig <provider|endpoint|model|key|temperature> <value>` | Configure the provider |
+| `#aiconfig timeout 15` | Show/set the fixed 15-second request deadline |
+| `#aiconfig zhipu-thinking-disabled <on|off>` | Toggle Zhipu's explicit `thinking: {"type":"disabled"}` option; enabled by default for `bigmodel.cn` |
 | `#aiconfig <chat|whitelist|wakeword|cooldown> <value>` | Configure opt-in game-chat triggering |
 
-The Zhipu preset uses `https://open.bigmodel.cn/api/paas/v4/chat/completions`, model `glm-4.7-flash`, temperature `0.1`, and `max_tokens: 1024`; thinking is disabled by default. `#ai --think <question>` (or `AiAgentAPI.askAsync(context, prompt, true)`) opts into thinking for one request without changing the saved default. If a provider rejects `response_format` or `thinking`, the client retries once without those optional fields. The public API exposes a masked config snapshot and up to 30 recent executions, including provider reasoning.
+**Provider setup:** Run `#aiconfig preset <provider>`, set the model and API key with `#aiconfig model <model>` and `#aiconfig key <key>`, then confirm the masked settings with `#aiconfig status`. The Zhipu preset uses `https://open.bigmodel.cn/api/paas/v4/chat/completions`, model `glm-4.7-flash`, temperature `0.1`, `max_tokens: 1024`, and disables thinking by default. `#ai --think <question>` (or `AiAgentAPI.askAsync(context, prompt, true)`) opts into reasoning for one request without changing the saved default.
 
-Configuration is persisted in `config/sf-ai-agent.json`. The file contains the configured API key in plaintext so the agent can authenticate after restart; restrict access to it. `#aiconfig status` and the public API snapshot reveal only the first and last four key characters (short keys are fully masked).
+> [!WARNING]
+> `config/sf-ai-agent.json` stores the configured API key in **plaintext** so it survives restarts. Restrict access to this file and do not commit it. `#aiconfig status` and the public config snapshot mask the key (short keys are fully masked).
 
-Game-chat triggering is **off by default**. To opt in, add explicit player names with `#aiconfig whitelist Alice,Bob`, set a wake word with `#aiconfig wakeword @ai`, choose a cooldown, then run `#aiconfig chat on`. Triggers also require a recognized sender format, reject the Bot's own messages, and enforce the cooldown. `#ai` and `#aiconfig` commands are limited to trusted console/internal sources; the separate chat-trigger path is whitelist-gated.
+Game-chat triggering is **off by default**. To enable it, add explicit player names with `#aiconfig whitelist Alice,Bob`, set a wake word with `#aiconfig wakeword @ai`, and run `#aiconfig chat on`. Configure a cooldown if desired. Triggers also require a recognized sender format, reject the Bot's own messages, and enforce the cooldown. Direct `#ai` and `#aiconfig` commands are limited to trusted console/internal sources; the separate chat-trigger path is whitelist-gated.
 
-## Build and test
+## 🩺 Troubleshooting
 
-Requires a Java 25 JDK. Build and test all modules with:
+- **A plugin does not load:** check the required-plugin column in [Quick install](#-quick-install), Java/Fabric versions, and that all installed plugin JARs come from the same release.
+- **A server-version mismatch is confusing:** Minecraft 26.3 is the SoulFire host API version; the Bot's remote server protocol is handled separately by SoulFire/ViaVersion.
+- **AI chat does not respond:** game-chat triggers are opt-in. Verify the whitelist, wake word, and `#aiconfig chat on`; for direct commands, use a trusted console/internal source.
+- **An AI provider request fails:** use `#aiconfig status` to check the endpoint/model configuration. Requests have a fixed 15-second deadline; the API key is stored locally in the config file.
+
+## 🛠️ Build from source
+
+Requires a Java 25 JDK. Build and test all five modules with:
 
 ```bash
 ./gradlew clean build
 ```
 
-Run a single module's tests and build, for example:
+Run focused tests while developing:
 
 ```bash
-./gradlew :sf-core:test :sf-core:build
-./gradlew :sf-swarm:test :sf-swarm:build
+./gradlew :sf-core:test
+./gradlew :sf-swarm:test
 ```
 
-## License
+The five installable JARs are written to each module's `build/libs/` directory. GitHub Actions builds the pinned SoulFire source, runs the test suite, and verifies each plugin JAR's metadata and independent packaging.
 
-Project source is licensed under the **GNU Affero General Public License v3.0 only** (`AGPL-3.0-only`); see [LICENSE](LICENSE). The vendored Gradle wrapper retains its Apache-2.0 license, and third-party dependencies remain under their respective licenses.
+## ⚖️ License
+
+Project source is licensed under the **GNU Affero General Public License v3.0 only** (`AGPL-3.0-only`); see [LICENSE](LICENSE). The Gradle wrapper retains its Apache-2.0 license, and third-party dependencies remain under their respective licenses.
