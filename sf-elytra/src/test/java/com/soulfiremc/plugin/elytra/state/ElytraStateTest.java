@@ -77,6 +77,17 @@ class ElytraStateTest {
     }
 
     @Test
+    void forwardObstacleRaycastsAreRateLimitedToEveryOtherTick() {
+        var state = new ElytraState();
+
+        assertTrue(state.shouldScanForwardObstacle());
+        state.tickCooldowns();
+        assertFalse(state.shouldScanForwardObstacle());
+        state.tickCooldowns();
+        assertTrue(state.shouldScanForwardObstacle());
+    }
+
+    @Test
     void queuedInventoryOperationFlagsPreventDuplicateScheduling() {
         var state = new ElytraState();
         assertTrue(state.markElytraInventoryOperationPending());

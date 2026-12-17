@@ -10,6 +10,7 @@ import java.nio.file.Path;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 final class AiAgentConfigStoreTest {
     @TempDir
@@ -29,11 +30,25 @@ final class AiAgentConfigStoreTest {
     }
 
     @Test
+    void keepsResponseTimeoutFixedWhenReadingLegacyConfigAndRejectsOverrides() throws Exception {
+        var configPath = temporaryDirectory.resolve("legacy/sf-ai-agent.json");
+        Files.createDirectories(configPath.getParent());
+        Files.writeString(configPath, "{\"timeoutSeconds\":45}");
+        var store = new AiAgentConfigStore(configPath);
+
+        assertEquals(15, store.snapshot().timeoutSeconds());
+        assertThrows(IllegalArgumentException.class,
+            () -> store.update(AiAgentConfigUpdate.builder().timeoutSeconds(30).build()));
+        assertEquals(15, store.update(AiAgentConfigUpdate.builder().timeoutSeconds(15).build()).timeoutSeconds());
+    }
+
+    @Test
     void createsDefaultsAndPersistsUpdatesWithMaskedSnapshots() throws Exception {
         var configPath = temporaryDirectory.resolve("config/sf-ai-agent.json");
         var store = new AiAgentConfigStore(configPath);
 
         assertEquals("openai", store.snapshot().provider());
+        assertEquals(15, store.snapshot().timeoutSeconds());
         assertFalse(store.snapshot().chatTriggerEnabled());
         assertTrue(store.snapshot().zhipuThinkingDisabled());
         assertTrue(store.snapshot().senderWhitelist().isEmpty());

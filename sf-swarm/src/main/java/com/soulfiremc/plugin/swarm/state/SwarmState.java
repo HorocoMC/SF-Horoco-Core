@@ -330,6 +330,9 @@ public final class SwarmState implements DisposableAttachment {
         squadSize = 0;
         rosterGeneration = generation;
         treeGeneration = generation;
+        swarmChargeTarget = null;
+        charging = false;
+        movementActive = false;
         offsetRight = 0.0D;
         offsetBack = 0.0D;
         subtreeWidth = 0.0D;

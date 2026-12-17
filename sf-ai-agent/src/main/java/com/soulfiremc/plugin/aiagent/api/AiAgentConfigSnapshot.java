@@ -3,7 +3,7 @@ package com.soulfiremc.plugin.aiagent.api;
 import java.util.List;
 import java.util.Objects;
 
-/** Immutable, safe-to-log view of the persisted AI-agent configuration. */
+/** Immutable, safe-to-log configuration view; timeoutSeconds reports the fixed 15-second response deadline. */
 public record AiAgentConfigSnapshot(
     String provider,
     String endpoint,

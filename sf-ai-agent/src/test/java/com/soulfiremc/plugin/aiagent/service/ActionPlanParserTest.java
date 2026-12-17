@@ -64,6 +64,20 @@ final class ActionPlanParserTest {
     }
 
     @Test
+    void rejectsAnInvalidActionWithoutDiscardingLaterValidActions() {
+        var response = ActionPlanParser.parse("""
+            {"reply":"Continuing with the safe action.","actions":[
+              {"type":"behavior.goto","x":999999999,"y":64,"z":0},
+              {"type":"noop","reason":"Safe action retained."}
+            ]}
+            """, "BotOne");
+
+        assertEquals(1, response.rejectedActions().size());
+        assertEquals(1, response.actions().size());
+        assertEquals("noop", response.actions().getFirst().type());
+    }
+
+    @Test
     void enforcesSixActionLimit() {
         var response = ActionPlanParser.parse("""
             {"reply":"Queued safely.","actions":[

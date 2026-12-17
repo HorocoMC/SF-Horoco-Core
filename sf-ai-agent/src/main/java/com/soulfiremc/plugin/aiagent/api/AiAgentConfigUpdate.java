@@ -55,6 +55,7 @@ public final class AiAgentConfigUpdate {
         return temperature;
     }
 
+    /** Compatibility setting; the response deadline is fixed at 15 seconds. */
     public Integer timeoutSeconds() {
         return timeoutSeconds;
     }
@@ -142,6 +143,7 @@ public final class AiAgentConfigUpdate {
             return this;
         }
 
+        /** Compatibility option; only the fixed response timeout of 15 seconds is accepted. */
         public Builder timeoutSeconds(int value) {
             timeoutSeconds = value;
             return this;

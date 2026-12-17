@@ -122,7 +122,7 @@ Auto-eat filters harmful food and restores the prior hotbar/inventory arrangemen
 
 ## AI agent plugin
 
-`sf-ai-agent` uses Java 25 `HttpClient`, virtual threads, and Gson to talk to OpenAI-compatible chat-completion endpoints. It captures world/player state on the Bot tick thread (nearest 15 players), keeps up to six turns per Bot, parses JSON (including `<think>` blocks, fenced JSON, and surrounding prose), validates every proposed action, and dispatches companion actions through their safe APIs or Bot tick queues. At most two model requests run concurrently; duplicate sender/message chat triggers are globally suppressed for 2.5 seconds. Optional behavior, Elytra, and swarm APIs are late-bound, so any of those plugins may be absent.
+`sf-ai-agent` uses Java 25 `HttpClient`, virtual threads, and Gson to talk to OpenAI-compatible chat-completion endpoints. Connections time out after 5 seconds; the fixed 15-second request deadline covers response headers and full body reading, with responses capped at 128 KiB. Closing the service terminates its request executor. It captures world/player state on the Bot tick thread (nearest 15 players), keeps up to six turns per Bot, parses JSON (including `<think>` blocks, fenced JSON, and surrounding prose), validates every proposed action, and dispatches companion actions through their safe APIs or Bot tick queues. At most two model requests run concurrently; duplicate sender/message chat triggers are globally suppressed for 2.5 seconds. Optional behavior, Elytra, and swarm APIs are late-bound, so any of those plugins may be absent.
 
 | Command | Purpose |
 | --- | --- |
@@ -130,7 +130,7 @@ Auto-eat filters harmful food and restores the prior hotbar/inventory arrangemen
 | `#ai clear` | Clear that Bot's six-turn memory and history entries |
 | `#aiconfig status` | Show provider settings; the API key is masked |
 | `#aiconfig preset <openai|openrouter|groq|ollama|zhipu>` | Select an OpenAI-compatible provider preset; Zhipu uses `https://open.bigmodel.cn/api/paas/v4/chat/completions` and `glm-4.7-flash` |
-| `#aiconfig <provider|endpoint|model|key|temperature|timeout> <value>` | Configure the provider; use `key clear` to remove a key |
+| `#aiconfig <provider|endpoint|model|key|temperature> <value>` · `timeout 15` | Configure the provider; response timeout is fixed at 15 seconds |
 | `#aiconfig zhipu-thinking-disabled <on|off>` | Toggle Zhipu's explicit `thinking: {"type":"disabled"}` request option (on by default for `bigmodel.cn`) |
 | `#aiconfig <chat|whitelist|wakeword|cooldown> <value>` | Configure opt-in game-chat triggering |
 

@@ -81,6 +81,10 @@ public final class SwarmCoordinator {
         if (state.treeGeneration() != tree.generation()) {
             var botKey = state.normalizedBotName(context.getBotName());
             var member = tree.membersByNormalizedName().get(botKey);
+            if (member == null) {
+                stopSwarmCommand(context, state);
+                releaseFormation(context, state);
+            }
             state.applyCompiledMember(member, tree.generation());
         }
         if (state.role() == SwarmRole.NONE) {
@@ -157,16 +161,22 @@ public final class SwarmCoordinator {
             FORMATION_OWNER_ID);
         if (accepted) {
             state.markMovementActive();
-        } else if (state.takeMovementActive()) {
+        } else {
+            state.takeMovementActive();
+            // moveToward may have acquired rotation before a higher-priority movement lock
+            // rejected the step; clean up any actual formation-owned lease regardless of the bit.
             MovementHelper.clearInputIfOwned(
                 context, behaviorState, ActionPriority.SWARM_FORMATION, FORMATION_OWNER_ID);
         }
     }
 
-    /** Releases this Bot's formation movement and rotation leases at most once per active movement. */
+    /** Releases any formation-owned movement/rotation lease, even if movement was preempted. */
     public static void releaseFormation(BotContext context, SwarmState state) {
-        if (state == null || !state.takeMovementActive() || context == null || context.isClosed()) {
+        if (context == null || context.isClosed()) {
             return;
+        }
+        if (state != null) {
+            state.takeMovementActive();
         }
         var behaviorState = context.getAttachmentOrNull(BehaviorState.class);
         MovementHelper.clearInputIfOwned(

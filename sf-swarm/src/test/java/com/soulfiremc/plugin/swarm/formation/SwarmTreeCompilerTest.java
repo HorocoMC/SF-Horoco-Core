@@ -37,6 +37,26 @@ class SwarmTreeCompilerTest {
     }
 
     @Test
+    void emptySingleAndCommanderOnlyRostersCompileWithoutSyntheticMembers() {
+        var tiers = List.of(
+            new SwarmTierDefinition(1, "Leader", 2, List.of()),
+            new SwarmTierDefinition(2, "Member", SwarmTierDefinition.UNBOUNDED, List.of()));
+
+        var empty = compile(tiers, Map.of(), List.of(), 1L);
+        assertTrue(empty.members().isEmpty());
+        assertEquals(1.0D, empty.subtreeWidth());
+        assertEquals(0.5D, empty.subtreeDepth());
+
+        var commanderOnly = compile(tiers, Map.of(), List.of("Commander"), 2L);
+        assertTrue(commanderOnly.members().isEmpty());
+
+        var single = compile(tiers, Map.of(), List.of("Solo"), 3L);
+        assertEquals(1, single.members().size());
+        assertEquals(1, single.tiers().getFirst().onlineMemberCount());
+        assertEquals("Commander", single.members().getFirst().parentName());
+    }
+
+    @Test
     void explicitParentOverridesAreAppliedAndTierRulesAreValidated() {
         var tiers = List.of(
             new SwarmTierDefinition(1, "Leader", 2, List.of()),

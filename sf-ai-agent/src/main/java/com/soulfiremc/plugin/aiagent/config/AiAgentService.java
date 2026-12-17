@@ -25,6 +25,7 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
@@ -56,8 +57,12 @@ public final class AiAgentService implements AutoCloseable {
     private final AtomicBoolean active = new AtomicBoolean(true);
 
     public AiAgentService() {
-        configStore = new AiAgentConfigStore();
-        virtualExecutor = Executors.newVirtualThreadPerTaskExecutor();
+        this(new AiAgentConfigStore(), Executors.newVirtualThreadPerTaskExecutor());
+    }
+
+    AiAgentService(AiAgentConfigStore configStore, ExecutorService virtualExecutor) {
+        this.configStore = Objects.requireNonNull(configStore, "configStore must not be null");
+        this.virtualExecutor = Objects.requireNonNull(virtualExecutor, "virtualExecutor must not be null");
         providerClient = new OpenAiCompatibleClient(virtualExecutor);
     }
 

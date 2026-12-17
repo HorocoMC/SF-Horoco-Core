@@ -61,6 +61,11 @@ final class AiAgentConfigStore {
         if (patch == null) {
             throw new IllegalArgumentException("configuration update must not be null");
         }
+        if (patch.timeoutSeconds() != null
+            && patch.timeoutSeconds() != AgentConfig.FIXED_RESPONSE_TIMEOUT_SECONDS) {
+            throw new IllegalArgumentException("AI response timeout is fixed at "
+                + AgentConfig.FIXED_RESPONSE_TIMEOUT_SECONDS + " seconds");
+        }
         var old = current;
         var next = new AgentConfig(
             patch.provider() == null ? old.provider() : patch.provider().strip(),
@@ -221,8 +226,9 @@ final class AiAgentConfigStore {
         if (!Double.isFinite(config.temperature()) || config.temperature() < 0.0D || config.temperature() > 2.0D) {
             throw new IllegalArgumentException("temperature must be between 0 and 2");
         }
-        if (config.timeoutSeconds() < 5 || config.timeoutSeconds() > 180) {
-            throw new IllegalArgumentException("timeout must be between 5 and 180 seconds");
+        if (config.timeoutSeconds() != AgentConfig.FIXED_RESPONSE_TIMEOUT_SECONDS) {
+            throw new IllegalArgumentException("response timeout must be fixed at "
+                + AgentConfig.FIXED_RESPONSE_TIMEOUT_SECONDS + " seconds");
         }
         if (config.senderWhitelist().size() > MAX_WHITELIST_SIZE) {
             throw new IllegalArgumentException("sender whitelist may contain at most " + MAX_WHITELIST_SIZE + " names");
