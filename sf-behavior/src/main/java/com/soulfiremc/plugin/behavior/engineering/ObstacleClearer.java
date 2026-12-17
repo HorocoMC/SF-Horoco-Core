@@ -201,7 +201,10 @@ public final class ObstacleClearer {
                 restoreHotbarSlot(inventory, toolSlot, previousSlot);
                 return false;
             }
-            player.swing(InteractionHand.MAIN_HAND);
+            player.swing(
+                InteractionHand.MAIN_HAND,
+                player.getItemInHand(InteractionHand.MAIN_HAND).getAttackAnimation(),
+                false);
             engineering.setMiningTarget(target, face, previousSlot, toolSlot, expectedTicks);
             return true;
         } catch (RuntimeException failure) {
@@ -259,7 +262,10 @@ public final class ObstacleClearer {
         // continueDestroyBlock advances the existing action and sends STOP when the block breaks.
         var destroyed = gameMode.continueDestroyBlock(target, engineering.miningFace());
         engineering.advanceMiningTick();
-        player.swing(InteractionHand.MAIN_HAND);
+        player.swing(
+            InteractionHand.MAIN_HAND,
+            player.getItemInHand(InteractionHand.MAIN_HAND).getAttackAnimation(),
+            false);
         if (destroyed || level.getBlockState(target).isAir()) {
             engineering.markMiningDestroyed();
             restoreTool(engineering, player);

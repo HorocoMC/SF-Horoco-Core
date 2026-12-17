@@ -160,8 +160,12 @@ public final class ScaffoldingHelper {
                 Direction.UP,
                 support,
                 false);
+            var swingAnimation = player.getItemInHand(hand).getInteractAnimation();
             var placementResult = gameMode.useItemOn(player, hand, hit);
-            player.swing(hand);
+            if (placementResult instanceof InteractionResult.Success success
+                && success.swingSource() == InteractionResult.SwingSource.PREDICTED) {
+                player.swing(hand, swingAnimation, false);
+            }
             if (placementResult instanceof InteractionResult.Success) {
                 engineering.setScaffoldPlacedThisJump(true);
                 engineering.incrementScaffoldSteps();

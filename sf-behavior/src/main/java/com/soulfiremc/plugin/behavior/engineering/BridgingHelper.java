@@ -166,8 +166,12 @@ public final class BridgingHelper {
                 direction,
                 support,
                 false);
+            var swingAnimation = player.getItemInHand(hand).getInteractAnimation();
             var result = gameMode.useItemOn(player, hand, hit);
-            player.swing(hand);
+            if (result instanceof InteractionResult.Success success
+                && success.swingSource() == InteractionResult.SwingSource.PREDICTED) {
+                player.swing(hand, swingAnimation, false);
+            }
             if (result instanceof InteractionResult.Success) {
                 var deadline = saturatingAdd(currentTick, CONFIRMATION_TIMEOUT_TICKS);
                 if (!engineering.beginBridgePlacement(
