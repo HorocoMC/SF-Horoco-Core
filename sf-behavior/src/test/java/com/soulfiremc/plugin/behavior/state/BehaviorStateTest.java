@@ -50,6 +50,61 @@ class BehaviorStateTest {
             IllegalArgumentException.class, () -> state.setShieldReturnHealthThreshold(8.0F));
         org.junit.jupiter.api.Assertions.assertThrows(
             IllegalArgumentException.class, () -> state.setLowHpTotemThreshold(17.0F));
+        org.junit.jupiter.api.Assertions.assertThrows(
+            IllegalArgumentException.class, () -> state.setTotemHealthThresholds(8.0F, 11.99F));
+
+        state.setTotemHealthThresholds(8.0F, 12.0F);
+        assertEquals(4.0F, state.shieldReturnHealthThreshold() - state.lowHpTotemThreshold());
+    }
+
+    @Test
+    void offhandAndShieldThreatScansRunAtTwoTickIntervalsIndependently() {
+        var state = new BehaviorState();
+
+        assertTrue(state.shouldScanOffhandThreats(1L));
+        assertFalse(state.shouldScanOffhandThreats(2L));
+        assertTrue(state.shouldScanOffhandThreats(3L));
+        assertTrue(state.shouldScanShieldThreats(3L));
+        assertFalse(state.shouldScanShieldThreats(4L));
+        assertTrue(state.shouldScanShieldThreats(5L));
+    }
+
+    @Test
+    void offhandThreatSnapshotCanBeReusedBetweenBoundedEntityScans() {
+        var state = new BehaviorState();
+        assertTrue(state.shouldScanOffhandThreats(1L));
+        state.setOffhandEntityThreatDetected(true);
+
+        assertFalse(state.shouldScanOffhandThreats(2L));
+        assertTrue(state.offhandEntityThreatDetected());
+        assertTrue(state.shouldScanOffhandThreats(3L));
+        state.setOffhandEntityThreatDetected(false);
+        assertFalse(state.offhandEntityThreatDetected());
+
+        state.setOffhandEntityThreatDetected(true);
+        state.dispose();
+        assertFalse(state.offhandEntityThreatDetected());
+    }
+
+    @Test
+    void eatingShieldAndOffhandSwapStatesAreMutuallyExclusive() {
+        var state = new BehaviorState();
+        state.setShieldBlocking(true, false);
+        assertFalse(state.beginEating(0, 1));
+        assertFalse(state.markOffhandSwapPending());
+
+        state.setShieldBlocking(false, false);
+        assertTrue(state.beginEating(0, 1));
+        assertFalse(state.markOffhandSwapPending());
+        assertFalse(state.beginEating(0, 2));
+        state.finishEating();
+
+        assertTrue(state.markOffhandSwapPending());
+        assertFalse(state.beginEating(0, 2));
+        state.setOffhandSwapPending(false);
+        assertFalse(state.beginEating(-1, 2));
+        assertFalse(state.beginEating(0, 9));
+        assertTrue(state.beginEating(0, 2));
     }
 
     @Test

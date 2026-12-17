@@ -34,8 +34,11 @@ public final class AiAgentPlugin extends ExternalPlugin {
 
     @Override
     public synchronized void onEnable(ServerContext context) {
-        if (!CoreAPI.isInitialized()) {
-            throw new IllegalStateException("sf-core API must be initialized before sf-ai-agent");
+        service = null;
+        commands = new ISubCommand[0];
+        if (!CoreAPI.isAvailable()) {
+            LOGGER.warn("sf-core API is unavailable; sf-ai-agent is standing by without creating a service or registering commands");
+            return;
         }
         var created = new AiAgentService();
         ISubCommand[] registeredCommands = {
@@ -55,15 +58,23 @@ public final class AiAgentPlugin extends ExternalPlugin {
             commands = registeredCommands;
             LOGGER.info("sf-ai-agent enabled with #ai and #aiconfig; game-chat trigger is opt-in");
         } catch (RuntimeException | Error failure) {
-            if (CoreAPI.isEnabled()) {
-                for (var index = 0; index < registered; index++) {
-                    CoreAPI.unregisterCommand(registeredCommands[index].getName());
+            try {
+                if (CoreAPI.isAvailable()) {
+                    for (var index = 0; index < registered; index++) {
+                        CoreAPI.unregisterCommand(registeredCommands[index].getName());
+                    }
                 }
-            }
-            if (installed) {
-                AiAgentAPI.uninstall(created);
+                if (installed) {
+                    AiAgentAPI.uninstall(created);
+                }
+            } catch (RuntimeException | LinkageError cleanupFailure) {
+                failure.addSuppressed(cleanupFailure);
             }
             created.close();
+            if (!CoreAPI.isAvailable()) {
+                LOGGER.warn("sf-core became unavailable during sf-ai-agent startup; remaining in standby", failure);
+                return;
+            }
             throw failure;
         }
     }

@@ -18,8 +18,13 @@ record AgentConfig(
     int cooldownSeconds,
     boolean zhipuThinkingDisabled
 ) {
+    static final int FIXED_RESPONSE_TIMEOUT_SECONDS = 15;
+
     AgentConfig {
         senderWhitelist = List.copyOf(senderWhitelist);
+        // Keep the old setting in public config records, but do not let a persisted legacy value
+        // silently weaken the fixed response deadline required for bounded request lifetimes.
+        timeoutSeconds = FIXED_RESPONSE_TIMEOUT_SECONDS;
     }
 
     static AgentConfig defaults() {
@@ -29,7 +34,7 @@ record AgentConfig(
             "gpt-4o-mini",
             "",
             0.1D,
-            45,
+            FIXED_RESPONSE_TIMEOUT_SECONDS,
             false,
             List.of(),
             "@ai",

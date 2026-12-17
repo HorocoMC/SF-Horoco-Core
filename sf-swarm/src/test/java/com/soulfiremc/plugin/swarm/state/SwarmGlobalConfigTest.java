@@ -64,6 +64,7 @@ class SwarmGlobalConfigTest {
         config.observeBotPosition("Leader", 4.0D, 70.0D, 8.0D, 0.0F, "minecraft:overworld", 100L);
         assertNotNull(config.positionFor("Leader", "minecraft:overworld", 100L));
         assertNull(config.positionFor("Leader", "minecraft:the_nether", 100L));
+        assertNull(config.positionFor("Leader", "minecraft:overworld", 5_000_000_101L));
 
         config.observeBotPosition("Leader", 4.0D, 70.0D, 8.0D, 90.0F,
             "minecraft:overworld", 50_000_100L);

@@ -30,6 +30,12 @@ public final class OffhandManager {
             return false;
         }
         state.tickOffhandSwapCooldown();
+        if (state.shouldScanOffhandThreats(context.resourceLock().currentTick())) {
+            state.setOffhandEntityThreatDetected(state.autoTotem()
+                && (hasNearbyExplosionThreat(player) || AutoShieldController.hasIncomingFireball(player)));
+        } else if (!state.autoTotem()) {
+            state.setOffhandEntityThreatDetected(false);
+        }
         var offhand = player.getOffhandItem();
         var crisis = state.autoTotem() && isCrisis(state, player, offhand);
 
@@ -70,7 +76,11 @@ public final class OffhandManager {
             return false;
         }
         var sourceInventoryIndex = findInventoryItem(player, desiredItem);
-        if (sourceInventoryIndex < 0 || !state.markOffhandSwapPending()) {
+        if (sourceInventoryIndex < 0) {
+            return false;
+        }
+        AutoShieldController.stopBlocking(context, state, player);
+        if (!state.markOffhandSwapPending()) {
             return false;
         }
 
@@ -105,7 +115,6 @@ public final class OffhandManager {
             state.setOffhandSwapPending(false);
             return false;
         }
-        AutoShieldController.stopBlocking(context, state, player);
         return true;
     }
 
@@ -133,7 +142,7 @@ public final class OffhandManager {
         if (!player.isFallFlying() && player.fallDistance > 6.0F) {
             return true;
         }
-        if (hasNearbyExplosionThreat(player) || AutoShieldController.hasIncomingFireball(player)) {
+        if (state.offhandEntityThreatDetected()) {
             return true;
         }
         return offhand.is(Items.SHIELD) && player.getCooldowns().isOnCooldown(offhand);

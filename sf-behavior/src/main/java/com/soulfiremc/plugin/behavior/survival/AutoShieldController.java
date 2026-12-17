@@ -42,7 +42,7 @@ public final class AutoShieldController {
      * action; CombatController may explicitly preempt it for a charged attack.
      */
     public static boolean tick(BotContext context, BehaviorState state, LocalPlayer player) {
-        if (context == null || context.isClosed() || state == null || player == null) {
+        if (context == null || context.isClosed() || state == null || state.isDisposed() || player == null) {
             return false;
         }
 
@@ -59,6 +59,17 @@ public final class AutoShieldController {
             || !player.getOffhandItem().is(Items.SHIELD)
             || player.getCooldowns().isOnCooldown(player.getOffhandItem())) {
             stopBlocking(context, state, player);
+            return false;
+        }
+
+        if (!state.shouldScanShieldThreats(context.resourceLock().currentTick())) {
+            if (state.isShieldBlocking() && player.isUsingItem()
+                && player.getUsedItemHand() == InteractionHand.OFF_HAND) {
+                return startOrRenewBlocking(context, state, player);
+            }
+            if (state.isShieldBlocking()) {
+                stopBlocking(context, state, player);
+            }
             return false;
         }
 

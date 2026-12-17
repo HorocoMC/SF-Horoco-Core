@@ -35,24 +35,34 @@ public final class SwarmPlugin extends ExternalPlugin {
 
     @Override
     public void onEnable(ServerContext context) {
-        if (!CoreAPI.isEnabled()) {
-            throw new IllegalStateException("sf-core must be enabled before sf-swarm");
+        active = false;
+        if (!CoreAPI.isAvailable()) {
+            LOGGER.warn("sf-core API is unavailable; sf-swarm is standing by without registering its command or Tick listener");
+            return;
         }
 
         var commandRegistered = false;
-        active = true;
         try {
             CoreAPI.registerCommand(command);
             commandRegistered = true;
             CoreAPI.registerTickListener(tickListener);
+            active = true;
             LOGGER.info("sf-swarm enabled with the #swarm command");
         } catch (RuntimeException | Error failure) {
             active = false;
-            if (CoreAPI.isEnabled()) {
-                CoreAPI.unregisterTickListener(tickListener);
-                if (commandRegistered) {
-                    CoreAPI.unregisterCommand(command.getName());
+            try {
+                if (CoreAPI.isAvailable()) {
+                    CoreAPI.unregisterTickListener(tickListener);
+                    if (commandRegistered) {
+                        CoreAPI.unregisterCommand(command.getName());
+                    }
                 }
+            } catch (RuntimeException | LinkageError cleanupFailure) {
+                failure.addSuppressed(cleanupFailure);
+            }
+            if (!CoreAPI.isAvailable()) {
+                LOGGER.warn("sf-core became unavailable during sf-swarm startup; remaining in standby", failure);
+                return;
             }
             throw failure;
         }
@@ -60,8 +70,9 @@ public final class SwarmPlugin extends ExternalPlugin {
 
     @Override
     public void onDisable() {
+        var wasActive = active;
         active = false;
-        if (!CoreAPI.isEnabled()) {
+        if (!wasActive || !CoreAPI.isAvailable()) {
             SwarmGlobalConfig.getInstance().shutdown();
             return;
         }

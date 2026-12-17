@@ -14,6 +14,9 @@ import java.util.Objects;
  * scratch value belongs to this state and must only be used by this Bot's serialized tick.</p>
  */
 public final class BehaviorState implements DisposableAttachment {
+    public static final int MIN_HEALTH_HYSTERESIS = 4;
+    public static final int SURVIVAL_SCAN_INTERVAL_TICKS = 2;
+
     private volatile BehaviorMode mode = BehaviorMode.IDLE;
     private volatile String targetName;
     private volatile double followStopDistance = 2.5D;
@@ -58,6 +61,9 @@ public final class BehaviorState implements DisposableAttachment {
     private volatile boolean eatingFoodWasSwapped;
     private volatile boolean previousUseKeyDown;
     private volatile int offhandSwapCooldown;
+    private volatile long nextOffhandThreatScanTick;
+    private volatile long nextShieldThreatScanTick;
+    private volatile boolean offhandEntityThreatDetected;
     private volatile boolean needsInputReset;
     private volatile boolean disposed;
 
@@ -137,7 +143,8 @@ public final class BehaviorState implements DisposableAttachment {
     }
 
     public synchronized boolean markEatingSwapPending() {
-        if (disposed || isEatingNow || eatingSwapPending || eatingRestorePending) {
+        if (disposed || isEatingNow || eatingSwapPending || eatingRestorePending
+            || offhandSwapPending || shieldBlocking) {
             return false;
         }
         eatingSwapPending = true;
@@ -161,7 +168,8 @@ public final class BehaviorState implements DisposableAttachment {
     }
 
     public synchronized boolean markOffhandSwapPending() {
-        if (disposed || offhandSwapPending) {
+        if (disposed || offhandSwapPending || isEatingNow || eatingSwapPending || eatingRestorePending
+            || shieldBlocking) {
             return false;
         }
         offhandSwapPending = true;
@@ -169,7 +177,8 @@ public final class BehaviorState implements DisposableAttachment {
     }
 
     public synchronized void setOffhandSwapPending(boolean pending) {
-        offhandSwapPending = !disposed && pending;
+        offhandSwapPending = !disposed && pending
+            && !isEatingNow && !eatingSwapPending && !eatingRestorePending && !shieldBlocking;
     }
 
     public boolean isShieldBlocking() {
@@ -226,6 +235,39 @@ public final class BehaviorState implements DisposableAttachment {
 
     public int offhandSwapCooldown() {
         return offhandSwapCooldown;
+    }
+
+    /** Throttles expensive offhand/totem entity scans without delaying per-tick state maintenance. */
+    public synchronized boolean shouldScanOffhandThreats(long currentTick) {
+        return shouldScanAt(currentTick, nextOffhandThreatScanTick, true);
+    }
+
+    /** Result of the latest two-tick offhand entity scan, reused by paced transaction predicates. */
+    public boolean offhandEntityThreatDetected() {
+        return offhandEntityThreatDetected;
+    }
+
+    public synchronized void setOffhandEntityThreatDetected(boolean detected) {
+        offhandEntityThreatDetected = !disposed && detected;
+    }
+
+    /** Throttles expensive shield/projectile scans while preserving immediate exclusion checks. */
+    public synchronized boolean shouldScanShieldThreats(long currentTick) {
+        return shouldScanAt(currentTick, nextShieldThreatScanTick, false);
+    }
+
+    private boolean shouldScanAt(long currentTick, long nextScanTick, boolean offhand) {
+        if (disposed || currentTick < nextScanTick) {
+            return false;
+        }
+        var interval = SURVIVAL_SCAN_INTERVAL_TICKS;
+        var nextTick = currentTick > Long.MAX_VALUE - interval ? Long.MAX_VALUE : currentTick + interval;
+        if (offhand) {
+            nextOffhandThreatScanTick = nextTick;
+        } else {
+            nextShieldThreatScanTick = nextTick;
+        }
+        return true;
     }
 
     /** @deprecated Use {@link #offhandSwapCooldown()}. */
@@ -341,8 +383,9 @@ public final class BehaviorState implements DisposableAttachment {
     public synchronized void setTotemHealthThresholds(float lowHealth, float shieldReturnHealth) {
         if (!Float.isFinite(lowHealth) || !Float.isFinite(shieldReturnHealth)
             || lowHealth < 1.0F || lowHealth > 40.0F
-            || shieldReturnHealth <= lowHealth || shieldReturnHealth > 100.0F) {
-            throw new IllegalArgumentException("health thresholds must satisfy 1 <= low < return <= 100");
+            || shieldReturnHealth < lowHealth + MIN_HEALTH_HYSTERESIS || shieldReturnHealth > 100.0F) {
+            throw new IllegalArgumentException("health thresholds must satisfy 1 <= low and low + "
+                + MIN_HEALTH_HYSTERESIS + " <= return <= 100");
         }
         lowHpTotemThreshold = lowHealth;
         shieldReturnHealthThreshold = shieldReturnHealth;
@@ -350,21 +393,29 @@ public final class BehaviorState implements DisposableAttachment {
 
     /** Configures the shield-return health while preserving the low-health totem threshold. */
     public synchronized void setShieldReturnHealthThreshold(float health) {
-        if (!Float.isFinite(health) || health <= lowHpTotemThreshold || health > 100.0F) {
-            throw new IllegalArgumentException("shield return health must be above the totem threshold and at most 100");
+        if (!Float.isFinite(health)
+            || health < lowHpTotemThreshold + MIN_HEALTH_HYSTERESIS || health > 100.0F) {
+            throw new IllegalArgumentException("shield return health must be at least " + MIN_HEALTH_HYSTERESIS
+                + " points above the totem threshold and at most 100");
         }
         shieldReturnHealthThreshold = health;
     }
 
     public synchronized void setLowHpTotemThreshold(float health) {
         if (!Float.isFinite(health) || health < 1.0F || health > 40.0F
-            || health >= shieldReturnHealthThreshold) {
-            throw new IllegalArgumentException("totem threshold must be at least 1 and below shield return health");
+            || health + MIN_HEALTH_HYSTERESIS > shieldReturnHealthThreshold) {
+            throw new IllegalArgumentException("totem threshold must be at least 1 and at least "
+                + MIN_HEALTH_HYSTERESIS + " points below shield return health");
         }
         lowHpTotemThreshold = health;
     }
 
     public synchronized void setShieldBlocking(boolean blocking, boolean previousUseKeyDown) {
+        if (blocking && (disposed || isEatingNow || eatingSwapPending || eatingRestorePending || offhandSwapPending)) {
+            shieldBlocking = false;
+            previousShieldUseKeyDown = false;
+            return;
+        }
         shieldBlocking = blocking;
         if (blocking) {
             previousShieldUseKeyDown = previousUseKeyDown;
@@ -547,7 +598,9 @@ public final class BehaviorState implements DisposableAttachment {
         boolean foodWasSwapped,
         boolean wasUseKeyDown
     ) {
-        if (disposed || isEatingNow || eatingSwapPending || previousSlot < 0 || previousSlot > 8 || foodSlot < 0 || foodSlot > 8) {
+        if (disposed || isEatingNow || eatingSwapPending || eatingRestorePending
+            || offhandSwapPending || shieldBlocking
+            || previousSlot < 0 || previousSlot > 8 || foodSlot < 0 || foodSlot > 8) {
             return false;
         }
         previousHotbarSlot = previousSlot;
@@ -619,6 +672,9 @@ public final class BehaviorState implements DisposableAttachment {
         shieldAttackWindowOpen = false;
         offhandSwapCooldown = 0;
         offhandSwapPending = false;
+        nextOffhandThreatScanTick = 0L;
+        nextShieldThreatScanTick = 0L;
+        offhandEntityThreatDetected = false;
         movementAttemptTicks = 0;
         sidestepTicks = 0;
         stuckRecoveryAttempts = 0;

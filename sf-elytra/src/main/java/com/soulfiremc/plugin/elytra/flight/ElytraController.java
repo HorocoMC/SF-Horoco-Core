@@ -384,7 +384,7 @@ public final class ElytraController {
         var safeTargetX = targetX;
         var safeTargetY = targetY;
         var safeTargetZ = targetZ;
-        if (player.isFallFlying() && forwardObstacleDetected(player)) {
+        if (player.isFallFlying() && state.shouldScanForwardObstacle() && forwardObstacleDetected(player)) {
             state.startObstacleAvoidance();
         }
         if (player.isFallFlying() && state.obstacleAvoidanceTicks() > 0) {
@@ -402,9 +402,20 @@ public final class ElytraController {
         if (!(player.level() instanceof ClientLevel level)) {
             return false;
         }
-        Vec3 start = player.getEyePosition();
-        Vec3 look = player.getLookAngle();
-        Vec3 end = start.add(look.scale(FORWARD_RAYCAST_DISTANCE));
+        var startX = player.getX();
+        var startY = player.getEyeY();
+        var startZ = player.getZ();
+        var yaw = Math.toRadians(player.getYRot());
+        var pitch = Math.toRadians(player.getXRot());
+        var cosPitch = Math.cos(pitch);
+        var lookX = -Math.sin(yaw) * cosPitch;
+        var lookY = -Math.sin(pitch);
+        var lookZ = Math.cos(yaw) * cosPitch;
+        var start = new Vec3(startX, startY, startZ);
+        var end = new Vec3(
+            startX + lookX * FORWARD_RAYCAST_DISTANCE,
+            startY + lookY * FORWARD_RAYCAST_DISTANCE,
+            startZ + lookZ * FORWARD_RAYCAST_DISTANCE);
         var hit = level.clip(new ClipContext(
             start,
             end,

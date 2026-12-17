@@ -103,6 +103,7 @@ public final class SwarmAPI {
         }
         Consumer<BotContext> action = context -> {
             var state = getState(context);
+            SwarmCoordinator.releaseFormation(context, state);
             state.startSwarmCharge(checkedTarget);
             BehaviorAPI.getState(context).startAttack(checkedTarget);
         };

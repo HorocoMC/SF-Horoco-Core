@@ -18,6 +18,7 @@ class SwarmStateTest {
         state.applyAssignment(assignment, 7L);
         state.setAnchor(10.0D, 64.0D, 20.0D, 90.0F);
         state.setTarget(12.0D, 64.0D, 22.0D);
+        state.startSwarmCharge("Target");
         state.markMovementActive();
 
         assertEquals(SwarmRole.SOLDIER, state.role());
@@ -34,7 +35,8 @@ class SwarmStateTest {
         assertEquals(-1, state.slotIndex());
         assertFalse(state.hasAnchor());
         assertFalse(state.hasTarget());
-        assertTrue(state.isMovementActive());
+        assertFalse(state.isMovementActive());
+        assertFalse(state.isCharging());
         assertEquals(8L, state.rosterGeneration());
         assertFalse(state.isDisposed());
     }

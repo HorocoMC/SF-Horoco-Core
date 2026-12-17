@@ -46,26 +46,36 @@ public final class ElytraPlugin extends ExternalPlugin {
 
     @Override
     public void onEnable(ServerContext context) {
-        if (!CoreAPI.isEnabled()) {
-            throw new IllegalStateException("sf-core must be enabled before sf-elytra");
+        active = false;
+        if (!CoreAPI.isAvailable()) {
+            LOGGER.warn("sf-core API is unavailable; sf-elytra is standing by without registering commands or Tick listeners");
+            return;
         }
 
         var registeredCommands = 0;
-        active = true;
         try {
             for (var command : commands) {
                 CoreAPI.registerCommand(command);
                 registeredCommands++;
             }
             CoreAPI.registerTickListener(tickListener);
+            active = true;
             LOGGER.info("sf-elytra enabled with {} commands", registeredCommands);
         } catch (RuntimeException | Error failure) {
             active = false;
-            if (CoreAPI.isEnabled()) {
-                CoreAPI.unregisterTickListener(tickListener);
-                for (var index = 0; index < registeredCommands; index++) {
-                    CoreAPI.unregisterCommand(commands[index].getName());
+            try {
+                if (CoreAPI.isAvailable()) {
+                    CoreAPI.unregisterTickListener(tickListener);
+                    for (var index = 0; index < registeredCommands; index++) {
+                        CoreAPI.unregisterCommand(commands[index].getName());
+                    }
                 }
+            } catch (RuntimeException | LinkageError cleanupFailure) {
+                failure.addSuppressed(cleanupFailure);
+            }
+            if (!CoreAPI.isAvailable()) {
+                LOGGER.warn("sf-core became unavailable during sf-elytra startup; remaining in standby", failure);
+                return;
             }
             throw failure;
         }
@@ -73,8 +83,9 @@ public final class ElytraPlugin extends ExternalPlugin {
 
     @Override
     public void onDisable() {
+        var wasActive = active;
         active = false;
-        if (!CoreAPI.isEnabled()) {
+        if (!wasActive || !CoreAPI.isAvailable()) {
             return;
         }
         CoreAPI.unregisterTickListener(tickListener);

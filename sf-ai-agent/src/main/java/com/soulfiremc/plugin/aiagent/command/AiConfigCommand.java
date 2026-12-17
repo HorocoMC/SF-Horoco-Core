@@ -162,7 +162,7 @@ public final class AiConfigCommand implements TypedSubCommand {
             + ", endpoint=" + snapshot.endpoint()
             + ", key=" + snapshot.maskedApiKey()
             + ", temperature=" + snapshot.temperature()
-            + ", timeout=" + snapshot.timeoutSeconds() + "s"
+            + ", response-timeout=" + snapshot.timeoutSeconds() + "s (fixed)"
             + ", chat=" + (snapshot.chatTriggerEnabled() ? "on" : "off")
             + ", whitelist=[" + shown + "]"
             + ", wakeword=" + snapshot.wakeWord()
@@ -179,6 +179,6 @@ public final class AiConfigCommand implements TypedSubCommand {
     }
 
     private static String usage() {
-        return "#aiconfig [status|preset <openai|openrouter|groq|ollama|zhipu>|provider|endpoint|model|key|temperature|timeout|chat|whitelist|wakeword|cooldown|zhipu-thinking-disabled <on|off>]";
+        return "#aiconfig [status|preset <openai|openrouter|groq|ollama|zhipu>|provider|endpoint|model|key|temperature|timeout 15 (fixed)|chat|whitelist|wakeword|cooldown|zhipu-thinking-disabled <on|off>]";
     }
 }

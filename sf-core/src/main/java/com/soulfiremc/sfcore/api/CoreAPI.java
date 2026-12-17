@@ -18,16 +18,22 @@ public final class CoreAPI {
     }
 
     /**
-     * May be queried while plugins are loading. Returns true once sf-core has initialized its
-     * shared API during {@code onLoad}, before any plugin {@code onEnable} hooks run.
+     * May be queried while plugins are loading. Returns the atomic API-availability state, which
+     * becomes true only after the shared infrastructure has finished initializing during
+     * {@code onLoad}, before any plugin {@code onEnable} hook runs.
      */
-    public static boolean isInitialized() {
+    public static boolean isAvailable() {
         return CoreRuntime.isInitialized();
+    }
+
+    /** Backward-compatible lifecycle name for {@link #isAvailable()}. */
+    public static boolean isInitialized() {
+        return isAvailable();
     }
 
     /** Backward-compatible alias for API availability, which is established during onLoad. */
     public static boolean isEnabled() {
-        return isInitialized();
+        return isAvailable();
     }
 
     public static BotContext getBotContext(BotConnection bot) {
@@ -96,7 +102,7 @@ public final class CoreAPI {
     }
 
     private static void requireEnabled() {
-        if (!CoreRuntime.isEnabled()) {
+        if (!isAvailable()) {
             throw new IllegalStateException("sf-core API is not initialized; wait for the plugin onLoad lifecycle");
         }
     }

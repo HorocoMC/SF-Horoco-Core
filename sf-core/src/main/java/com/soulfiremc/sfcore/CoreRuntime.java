@@ -10,6 +10,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /** Internal lifecycle coordinator shared by the plugin entry point and the public facade. */
 public final class CoreRuntime {
@@ -23,6 +24,8 @@ public final class CoreRuntime {
         STOPPING
     }
 
+    private static final AtomicBoolean API_AVAILABLE = new AtomicBoolean();
+
     private static volatile State state = State.DISABLED;
     private static volatile ScheduledExecutorService contextSweeper;
 
@@ -31,7 +34,7 @@ public final class CoreRuntime {
 
     /** Returns whether sf-core initialized its API foundation and accepts API calls. */
     public static boolean isInitialized() {
-        return state == State.ENABLED;
+        return API_AVAILABLE.get();
     }
 
     /** Backward-compatible alias for {@link #isInitialized()}. */
@@ -48,6 +51,7 @@ public final class CoreRuntime {
             throw new IllegalStateException("sf-core is already changing lifecycle state: " + state);
         }
 
+        API_AVAILABLE.set(false);
         state = State.STARTING;
         try {
             BotContextManager.getInstance().start();
@@ -55,8 +59,10 @@ public final class CoreRuntime {
             EventBus.getInstance().clearTickListeners();
             startContextSweeper();
             state = State.ENABLED;
+            API_AVAILABLE.set(true);
             LOGGER.info("sf-core API initialized during plugin load");
         } catch (RuntimeException | Error failure) {
+            API_AVAILABLE.set(false);
             state = State.STOPPING;
             cleanupRegistriesAndContexts();
             state = State.DISABLED;
@@ -71,6 +77,7 @@ public final class CoreRuntime {
 
     /** Called only by {@link CorePlugin} from SoulFire's plugin lifecycle. */
     static synchronized void disable() {
+        API_AVAILABLE.set(false);
         if (state == State.STOPPING) {
             return;
         }

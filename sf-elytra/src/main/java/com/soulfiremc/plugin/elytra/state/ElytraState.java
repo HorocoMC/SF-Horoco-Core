@@ -23,6 +23,7 @@ public final class ElytraState implements DisposableAttachment {
     private volatile boolean rescueActive;
     private volatile boolean landingFlareActive;
     private volatile int obstacleAvoidanceTicks;
+    private volatile int obstacleScanCooldownTicks;
     private volatile boolean obstacleAvoidanceLeft;
     private volatile boolean noElytraWarningShown;
     private volatile boolean rocketRestorePending;
@@ -185,6 +186,7 @@ public final class ElytraState implements DisposableAttachment {
         targetLostTicks = 0;
         landingFlareActive = false;
         obstacleAvoidanceTicks = 0;
+        obstacleScanCooldownTicks = 0;
         mode = FlightMode.TO;
         needsInputReset = true;
     }
@@ -202,6 +204,7 @@ public final class ElytraState implements DisposableAttachment {
         targetLostTicks = 0;
         landingFlareActive = false;
         obstacleAvoidanceTicks = 0;
+        obstacleScanCooldownTicks = 0;
         mode = FlightMode.FOLLOW;
         needsInputReset = true;
     }
@@ -268,6 +271,18 @@ public final class ElytraState implements DisposableAttachment {
         if (obstacleAvoidanceTicks > 0) {
             obstacleAvoidanceTicks--;
         }
+        if (obstacleScanCooldownTicks > 0) {
+            obstacleScanCooldownTicks--;
+        }
+    }
+
+    /** Limits the allocation-bearing forward raycast to every second Bot tick. */
+    public synchronized boolean shouldScanForwardObstacle() {
+        if (disposed || obstacleScanCooldownTicks > 0) {
+            return false;
+        }
+        obstacleScanCooldownTicks = 2;
+        return true;
     }
 
     public synchronized boolean beginLandingFlare() {
@@ -422,6 +437,7 @@ public final class ElytraState implements DisposableAttachment {
         rescueActive = false;
         landingFlareActive = false;
         obstacleAvoidanceTicks = 0;
+        obstacleScanCooldownTicks = 0;
         obstacleAvoidanceLeft = false;
         noElytraWarningShown = false;
         rocketRestorePending = false;

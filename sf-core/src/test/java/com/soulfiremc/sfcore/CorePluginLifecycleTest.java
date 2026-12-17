@@ -29,6 +29,7 @@ class CorePluginLifecycleTest {
         var plugin = new CorePlugin();
         plugin.onLoad(null);
 
+        assertTrue(CoreAPI.isAvailable());
         assertTrue(CoreAPI.isInitialized());
         assertTrue(CoreAPI.isEnabled());
         assertTrue(CoreAPI.commandManager().getCommand("ping").isPresent());

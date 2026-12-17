@@ -75,7 +75,7 @@ public final class BehaviorConfigCommand extends BehaviorCommand {
                 state.setLowHpTotemThreshold(health);
             }
         } catch (IllegalArgumentException invalidThreshold) {
-            reply(context, "Thresholds must satisfy 1 <= lowhp < return <= 100.");
+            reply(context, "Thresholds must satisfy 1 <= lowhp <= 40 and lowhp + 4 <= return <= 100.");
             return;
         }
         reply(context, setting + " threshold set to " + health + " health.");

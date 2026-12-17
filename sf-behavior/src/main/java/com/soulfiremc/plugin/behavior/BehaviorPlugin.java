@@ -60,26 +60,36 @@ public final class BehaviorPlugin extends ExternalPlugin {
 
     @Override
     public void onEnable(ServerContext context) {
-        if (!CoreAPI.isEnabled()) {
-            throw new IllegalStateException("sf-core must be enabled before sf-behavior");
+        active = false;
+        if (!CoreAPI.isAvailable()) {
+            LOGGER.warn("sf-core API is unavailable; sf-behavior is standing by without registering commands or Tick listeners");
+            return;
         }
 
         var registeredCommands = 0;
-        active = true;
         try {
             for (var command : commands) {
                 CoreAPI.registerCommand(command);
                 registeredCommands++;
             }
             CoreAPI.registerTickListener(tickListener);
+            active = true;
             LOGGER.info("sf-behavior enabled with {} commands", registeredCommands);
         } catch (RuntimeException | Error failure) {
             active = false;
-            if (CoreAPI.isEnabled()) {
-                CoreAPI.unregisterTickListener(tickListener);
-                for (var index = 0; index < registeredCommands; index++) {
-                    CoreAPI.unregisterCommand(commands[index].getName());
+            try {
+                if (CoreAPI.isAvailable()) {
+                    CoreAPI.unregisterTickListener(tickListener);
+                    for (var index = 0; index < registeredCommands; index++) {
+                        CoreAPI.unregisterCommand(commands[index].getName());
+                    }
                 }
+            } catch (RuntimeException | LinkageError cleanupFailure) {
+                failure.addSuppressed(cleanupFailure);
+            }
+            if (!CoreAPI.isAvailable()) {
+                LOGGER.warn("sf-core became unavailable during sf-behavior startup; remaining in standby", failure);
+                return;
             }
             throw failure;
         }
@@ -87,8 +97,9 @@ public final class BehaviorPlugin extends ExternalPlugin {
 
     @Override
     public void onDisable() {
+        var wasActive = active;
         active = false;
-        if (!CoreAPI.isEnabled()) {
+        if (!wasActive || !CoreAPI.isAvailable()) {
             return;
         }
 
