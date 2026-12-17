@@ -38,6 +38,9 @@ public final class BotContext implements AutoCloseable {
     /** Per-Bot action leases, advanced once before each registered Tick listener runs. */
     private final BotResourceLock resourceLock = new BotResourceLock();
 
+    /** Per-Bot tick clock used to stagger expensive checks across the active Bot roster. */
+    private final TickScheduler tickScheduler;
+
     /** Cross-plugin inventory click pacing and serialized multi-tick menu transactions. */
     private final GlobalInventoryLimiter inventoryLimiter = new GlobalInventoryLimiter();
 
@@ -57,8 +60,17 @@ public final class BotContext implements AutoCloseable {
      * @throws NullPointerException 若连接为 null
      */
     public BotContext(BotConnection connection) {
-        this.connection = Objects.requireNonNull(connection, "connection must not be null");
-        this.botName = Objects.requireNonNullElse(connection.accountName(), "<unknown>");
+        var checkedConnection = Objects.requireNonNull(connection, "connection must not be null");
+        this.connection = checkedConnection;
+        this.botName = Objects.requireNonNullElse(checkedConnection.accountName(), "<unknown>");
+        this.tickScheduler = new TickScheduler(botName);
+    }
+
+    /** Lightweight constructor for package-local lifecycle and queue tests; not used by production code. */
+    BotContext(String botName) {
+        this.connection = null;
+        this.botName = Objects.requireNonNullElse(botName, "<unknown>");
+        this.tickScheduler = new TickScheduler(this.botName);
     }
 
     /**
@@ -96,6 +108,11 @@ public final class BotContext implements AutoCloseable {
     /** Returns the per-Bot action-resource arbiter. */
     public BotResourceLock resourceLock() {
         return resourceLock;
+    }
+
+    /** Returns the per-Bot tick clock used to stagger high-cost periodic checks. */
+    public TickScheduler tickScheduler() {
+        return tickScheduler;
     }
 
     /** Returns the shared four-tick container-click limiter for all companion plugins. */

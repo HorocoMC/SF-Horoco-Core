@@ -43,6 +43,18 @@ public final class BotResourceLock {
      * @return true when this owner now holds or renewed the lease
      */
     public synchronized boolean tryAcquire(ResourceType resource, String ownerId, int priority) {
+        return tryAcquire(resource, ownerId, priority, leaseTicks);
+    }
+
+    /**
+     * Acquires a lease for this Bot tick only; the next {@link #advanceTick()} expires it before
+     * any plugin listener can issue another movement action. Useful for one-tick safety holds.
+     */
+    public synchronized boolean tryAcquireForCurrentTick(ResourceType resource, String ownerId, int priority) {
+        return tryAcquire(resource, ownerId, priority, 1);
+    }
+
+    private boolean tryAcquire(ResourceType resource, String ownerId, int priority, int requestedLeaseTicks) {
         Objects.requireNonNull(resource, "resource must not be null");
         Objects.requireNonNull(ownerId, "ownerId must not be null");
         if (ownerId.isBlank()) {
@@ -63,9 +75,15 @@ public final class BotResourceLock {
             : priority;
         owners[index] = ownerId;
         priorities[index] = effectivePriority;
-        expiresAtTicks[index] = expirationTick(currentTick, leaseTicks);
+        expiresAtTicks[index] = expirationTick(currentTick, requestedLeaseTicks);
         occupied[index] = true;
         return true;
+    }
+
+    /** Enum-based convenience overload for a one-tick lease. */
+    public boolean tryAcquireForCurrentTick(ResourceType resource, String ownerId, ActionPriority priority) {
+        Objects.requireNonNull(priority, "priority must not be null");
+        return tryAcquireForCurrentTick(resource, ownerId, priority.value());
     }
 
     /** Enum-based convenience overload. */

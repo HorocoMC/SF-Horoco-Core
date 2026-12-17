@@ -10,9 +10,11 @@ import java.util.List;
 import java.util.Locale;
 import java.util.regex.Pattern;
 
-/** Tolerant JSON/fence parser with a closed action vocabulary and strict argument bounds. */
+/** Strict full-document JSON/fence parser with a closed action vocabulary and safe fallback. */
 public final class ActionPlanParser {
-    private static final Pattern THINK_BLOCK = Pattern.compile("(?is)<think\\b[^>]*>.*?</think\\s*>");
+    /** Plain-text recovery is deliberately limited to exact emergency stop commands. */
+    private static final Pattern SAFE_STOP_FALLBACK = Pattern.compile(
+        "^(?:ACTION[ \\t]*:[ \\t]*)?(behavior\\.stop|elytra\\.stop)$", Pattern.CASE_INSENSITIVE);
     private static final int MAX_ACTIONS = 6;
     private static final int MAX_PLAYER_NAME = 64;
     private static final int MAX_WORLD_XZ = 30_000_000;
@@ -30,10 +32,10 @@ public final class ActionPlanParser {
         try {
             parsed = JsonParser.parseString(jsonText);
         } catch (RuntimeException malformed) {
-            throw new IllegalArgumentException("AI response was not valid JSON", malformed);
+            return degradedResponse(raw);
         }
         if (!parsed.isJsonObject()) {
-            throw new IllegalArgumentException("AI response JSON must be an object");
+            return degradedResponse(raw);
         }
 
         var root = parsed.getAsJsonObject();
@@ -68,81 +70,149 @@ public final class ActionPlanParser {
         return new ParsedResponse(reply, List.copyOf(actions), List.copyOf(rejected));
     }
 
-    static String stripCodeFences(String raw) {
-        var text = THINK_BLOCK.matcher(raw).replaceAll("").strip();
-        if (text.startsWith("```")) {
-            text = text.substring(3).stripLeading();
-            var firstLineEnd = text.indexOf('\n');
-            if (firstLineEnd >= 0 && text.substring(0, firstLineEnd).strip().matches("[A-Za-z0-9_-]*")) {
-                text = text.substring(firstLineEnd + 1);
+    /**
+     * Malformed or non-object responses never produce movement/attack actions. A narrow full-line
+     * fallback accepts only emergency stop directives; all other text degrades to a safe no-action reply.
+     */
+    private static ParsedResponse degradedResponse(String text) {
+        if (text != null && text.length() <= 128) {
+            var matcher = SAFE_STOP_FALLBACK.matcher(text.strip());
+            if (matcher.matches()) {
+                var type = normalizeType(matcher.group(1));
+                return new ParsedResponse(
+                    "I recognized a safe stop request in the non-JSON response.",
+                    List.of(empty(type)),
+                    List.of(new AiAgentActionResult("response_format", "rejected",
+                        "Only an exact behavior.stop or elytra.stop directive is accepted as a plain-text fallback.")));
             }
-            var lastFence = text.lastIndexOf("```");
-            if (lastFence >= 0) {
-                text = text.substring(0, lastFence);
-            }
-            text = text.strip();
         }
-        return extractJsonObject(text);
+        return new ParsedResponse(
+            "I couldn't safely interpret the AI response, so no actions were queued.",
+            List.of(),
+            List.of(new AiAgentActionResult("response_format", "rejected",
+                "The response was not a JSON object; no game actions were executed.")));
     }
 
-    /** Selects the first complete JSON object while respecting braces inside quoted strings. */
-    private static String extractJsonObject(String text) {
-        var candidateStart = -1;
-        var depth = 0;
-        var inString = false;
-        var escaped = false;
-        String fallbackCandidate = null;
-        for (var index = 0; index < text.length(); index++) {
+    /** Removes reasoning tags with a bounded linear scan rather than a backtracking regex. */
+    private static String stripThinkBlocks(String raw) {
+        StringBuilder output = null;
+        var cursor = 0;
+        var searchFrom = 0;
+        while (searchFrom < raw.length()) {
+            var opening = indexOfIgnoreCase(raw, "<think", searchFrom);
+            if (opening < 0) {
+                break;
+            }
+            var afterName = opening + 6;
+            if (afterName < raw.length()
+                && (Character.isLetterOrDigit(raw.charAt(afterName)) || raw.charAt(afterName) == '_')) {
+                // The rejected token contains no further '<' opener inside its word suffix; skip
+                // that suffix so repeated malformed prefixes cannot make this scan quadratic.
+                searchFrom = afterName + 1;
+                continue;
+            }
+            var openingEnd = findTagEnd(raw, afterName);
+            if (openingEnd < 0) {
+                if (output == null) {
+                    output = new StringBuilder(raw.length());
+                }
+                output.append(raw, cursor, opening);
+                return output.toString();
+            }
+            var closing = findClosingThink(raw, openingEnd + 1);
+            if (closing < 0) {
+                if (output == null) {
+                    output = new StringBuilder(raw.length());
+                }
+                output.append(raw, cursor, opening);
+                return output.toString();
+            }
+            var closingEnd = findTagEnd(raw, closing + 7);
+            if (closingEnd < 0) {
+                if (output == null) {
+                    output = new StringBuilder(raw.length());
+                }
+                output.append(raw, cursor, opening);
+                return output.toString();
+            }
+            if (output == null) {
+                output = new StringBuilder(raw.length());
+            }
+            output.append(raw, cursor, opening);
+            cursor = closingEnd + 1;
+            searchFrom = cursor;
+        }
+        if (output == null) {
+            return raw;
+        }
+        output.append(raw, cursor, raw.length());
+        return output.toString();
+    }
+
+    private static int findClosingThink(String text, int searchFrom) {
+        while (searchFrom < text.length()) {
+            var closing = indexOfIgnoreCase(text, "</think", searchFrom);
+            if (closing < 0) {
+                return -1;
+            }
+            var afterName = closing + 7;
+            if (afterName == text.length() || Character.isWhitespace(text.charAt(afterName))
+                || text.charAt(afterName) == '>') {
+                return closing;
+            }
+            // Skip the rejected closing-name suffix to keep adversarial repeated prefixes linear.
+            searchFrom = afterName + 1;
+        }
+        return -1;
+    }
+
+    private static int findTagEnd(String text, int searchFrom) {
+        char quote = 0;
+        for (var index = searchFrom; index < text.length(); index++) {
             var character = text.charAt(index);
-            if (candidateStart < 0) {
-                if (character == '{') {
-                    candidateStart = index;
-                    depth = 1;
-                    inString = false;
-                    escaped = false;
+            if (quote != 0) {
+                if (character == quote) {
+                    quote = 0;
                 }
-                continue;
-            }
-            if (inString) {
-                if (escaped) {
-                    escaped = false;
-                } else if (character == '\\') {
-                    escaped = true;
-                } else if (character == '"') {
-                    inString = false;
-                }
-                continue;
-            }
-            if (character == '"') {
-                inString = true;
-            } else if (character == '{') {
-                depth++;
-            } else if (character == '}') {
-                depth--;
-                if (depth == 0) {
-                    var candidate = text.substring(candidateStart, index + 1);
-                    try {
-                        var parsedCandidate = JsonParser.parseString(candidate);
-                        if (parsedCandidate.isJsonObject()) {
-                            if (isActionPlanObject(parsedCandidate.getAsJsonObject())) {
-                                return candidate;
-                            }
-                            if (fallbackCandidate == null) {
-                                fallbackCandidate = candidate;
-                            }
-                        }
-                    } catch (RuntimeException malformedCandidate) {
-                        // Continue after non-JSON brace groups that were part of surrounding prose.
-                    }
-                    candidateStart = -1;
-                }
+            } else if (character == '\'' || character == '"') {
+                quote = character;
+            } else if (character == '>') {
+                return index;
             }
         }
-        return fallbackCandidate == null ? text : fallbackCandidate;
+        return -1;
     }
 
-    private static boolean isActionPlanObject(JsonObject object) {
-        return object.has("reply") || object.has("message") || object.has("actions") || object.has("action");
+    private static int indexOfIgnoreCase(String text, String needle, int start) {
+        var lastStart = text.length() - needle.length();
+        for (var index = Math.max(0, start); index <= lastStart; index++) {
+            if (text.regionMatches(true, index, needle, 0, needle.length())) {
+                return index;
+            }
+        }
+        return -1;
+    }
+
+    static String stripCodeFences(String raw) {
+        var text = stripThinkBlocks(raw).strip();
+        if (!text.startsWith("```")) {
+            return text;
+        }
+
+        var openingLineEnd = text.indexOf('\n', 3);
+        if (openingLineEnd < 0
+            || !text.substring(3, openingLineEnd).strip().matches("[A-Za-z0-9_-]*")) {
+            return text;
+        }
+        var closingFence = text.indexOf("```", openingLineEnd + 1);
+        if (closingFence < 0 || !text.substring(closingFence + 3).isBlank()) {
+            return text;
+        }
+
+        // Only a complete JSON object (optionally inside one complete Markdown fence) is an
+        // action plan. Do not extract object-looking substrings from prose or discard trailing
+        // text: malformed/non-JSON replies may recover only through the exact safe-stop fallback.
+        return text.substring(openingLineEnd + 1, closingFence).strip();
     }
 
     private static List<JsonElement> actionCandidates(JsonObject root) {

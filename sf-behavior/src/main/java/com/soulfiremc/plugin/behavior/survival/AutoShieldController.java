@@ -62,7 +62,7 @@ public final class AutoShieldController {
             return false;
         }
 
-        if (!state.shouldScanShieldThreats(context.resourceLock().currentTick())) {
+        if (!state.shouldScanShieldThreats(context.tickScheduler())) {
             if (state.isShieldBlocking() && player.isUsingItem()
                 && player.getUsedItemHand() == InteractionHand.OFF_HAND) {
                 return startOrRenewBlocking(context, state, player);

@@ -1,10 +1,13 @@
 package com.soulfiremc.plugin.behavior.state;
 
+import com.soulfiremc.plugin.behavior.controller.SmoothCameraHelper;
 import com.soulfiremc.sfcore.api.context.DisposableAttachment;
+import com.soulfiremc.sfcore.api.context.TickScheduler;
 import com.soulfiremc.sfcore.api.math.RotationAngles;
 import net.minecraft.core.BlockPos;
 
 import java.util.Objects;
+import java.util.UUID;
 
 /**
  * Mutable, isolated behavior state attached to one {@code BotContext}.
@@ -26,6 +29,17 @@ public final class BehaviorState implements DisposableAttachment {
     private volatile double gotoZ;
     private volatile int targetLostTicks;
     private volatile int guardThreatEntityId = -1;
+    private volatile UUID targetPlayerUuid;
+    private volatile boolean targetNameLookupAttempted;
+    private volatile boolean guardThreatScanInitialized;
+
+    private volatile boolean movementHazardProbeValid;
+    private volatile boolean movementHazardProbeResult;
+    private volatile long movementHazardProbeTick;
+    private volatile double movementHazardProbeX;
+    private volatile double movementHazardProbeZ;
+    private volatile double movementHazardProbeDirectionX;
+    private volatile double movementHazardProbeDirectionZ;
 
     private volatile boolean autoCriticals;
     private volatile boolean autoTotem = true;
@@ -63,12 +77,16 @@ public final class BehaviorState implements DisposableAttachment {
     private volatile int offhandSwapCooldown;
     private volatile long nextOffhandThreatScanTick;
     private volatile long nextShieldThreatScanTick;
+    private volatile boolean offhandThreatScanInitialized;
+    private volatile boolean shieldThreatScanInitialized;
     private volatile boolean offhandEntityThreatDetected;
     private volatile boolean needsInputReset;
     private volatile boolean disposed;
 
     private final RotationAngles.Mutable rotationScratch = new RotationAngles.Mutable();
     private final BlockPos.MutableBlockPos blockPositionScratch = new BlockPos.MutableBlockPos();
+    private final SmoothCameraHelper smoothCameraHelper = new SmoothCameraHelper();
+    private final EngineeringState engineeringState = new EngineeringState();
 
     public BehaviorMode mode() {
         return mode;
@@ -100,6 +118,40 @@ public final class BehaviorState implements DisposableAttachment {
 
     public int targetLostTicks() {
         return targetLostTicks;
+    }
+
+    public UUID targetPlayerUuid() {
+        return targetPlayerUuid;
+    }
+
+    /** Records one full player-name scan and allows later rescans only on the Bot's stagger phase. */
+    public synchronized boolean shouldLookupTargetByName(boolean staggeredTick) {
+        if (disposed) {
+            return false;
+        }
+        if (!targetNameLookupAttempted || staggeredTick) {
+            targetNameLookupAttempted = true;
+            return true;
+        }
+        return false;
+    }
+
+    public synchronized void setTargetPlayerUuid(UUID playerUuid) {
+        if (!disposed) {
+            targetPlayerUuid = playerUuid;
+        }
+    }
+
+    /** Runs the first guard entity scan immediately and subsequent scans on the assigned Bot phase. */
+    public synchronized boolean shouldScanGuardThreats(boolean staggeredTick) {
+        if (disposed) {
+            return false;
+        }
+        if (!guardThreatScanInitialized || staggeredTick) {
+            guardThreatScanInitialized = true;
+            return true;
+        }
+        return false;
     }
 
     public int guardThreatEntityId() {
@@ -237,6 +289,30 @@ public final class BehaviorState implements DisposableAttachment {
         return offhandSwapCooldown;
     }
 
+    /** Runs the first offhand threat scan immediately and staggers later scans across the Bot roster. */
+    public synchronized boolean shouldScanOffhandThreats(TickScheduler scheduler) {
+        if (disposed || scheduler == null) {
+            return false;
+        }
+        if (!offhandThreatScanInitialized || scheduler.isStaggeredTick(3)) {
+            offhandThreatScanInitialized = true;
+            return true;
+        }
+        return false;
+    }
+
+    /** Runs the first shield threat scan immediately and staggers later scans across the Bot roster. */
+    public synchronized boolean shouldScanShieldThreats(TickScheduler scheduler) {
+        if (disposed || scheduler == null) {
+            return false;
+        }
+        if (!shieldThreatScanInitialized || scheduler.isStaggeredTick(3)) {
+            shieldThreatScanInitialized = true;
+            return true;
+        }
+        return false;
+    }
+
     /** Throttles expensive offhand/totem entity scans without delaying per-tick state maintenance. */
     public synchronized boolean shouldScanOffhandThreats(long currentTick) {
         return shouldScanAt(currentTick, nextOffhandThreatScanTick, true);
@@ -294,13 +370,82 @@ public final class BehaviorState implements DisposableAttachment {
         return blockPositionScratch;
     }
 
+    /** Camera animation is isolated per Bot and owns its own reusable timing state. */
+    public SmoothCameraHelper smoothCameraHelper() {
+        return smoothCameraHelper;
+    }
+
+    /** Engineering switches, target coordinates, and position scratch are isolated per Bot. */
+    public EngineeringState engineeringState() {
+        return engineeringState;
+    }
+
+    public boolean smoothCameraEnabled() {
+        return smoothCameraHelper.isEnabled();
+    }
+
+    public synchronized void setSmoothCameraEnabled(boolean enabled) {
+        if (disposed) {
+            return;
+        }
+        smoothCameraHelper.setEnabled(enabled);
+    }
+
+    public boolean bridgeEnabled() {
+        return engineeringState.bridgeEnabled();
+    }
+
+    public synchronized void setBridgeEnabled(boolean enabled) {
+        if (!disposed && engineeringState.bridgeEnabled() != enabled) {
+            engineeringState.setBridgeEnabled(enabled);
+            if (!enabled) {
+                engineeringState.requestBridgeCancel();
+            }
+            needsInputReset = true;
+        }
+    }
+
+    public boolean scaffoldEnabled() {
+        return engineeringState.scaffoldEnabled();
+    }
+
+    public synchronized void setScaffoldEnabled(boolean enabled) {
+        if (!disposed && engineeringState.scaffoldEnabled() != enabled) {
+            engineeringState.setScaffoldEnabled(enabled);
+            needsInputReset = true;
+        }
+    }
+
+    public boolean isClearActive() {
+        return engineeringState.clearActive();
+    }
+
+    public synchronized void startClear(int distance) {
+        ensureActive();
+        engineeringState.startClear(distance);
+        engineeringState.requestBridgeCancel();
+        needsInputReset = true;
+    }
+
+    public synchronized boolean stopClear() {
+        var stopped = engineeringState.stopClear();
+        if (stopped) {
+            needsInputReset = true;
+        }
+        return stopped;
+    }
+
     public synchronized void startFollow(String playerName, double stopDistance) {
         ensureActive();
         targetName = requireName(playerName);
         resetTargetVelocityPrediction();
+        resetTargetPlayerLookup();
         followStopDistance = stopDistance;
         targetLostTicks = 0;
         guardThreatEntityId = -1;
+        guardThreatScanInitialized = false;
+        engineeringState.stopClear();
+        engineeringState.requestBridgeCancel();
         mode = BehaviorMode.FOLLOW;
         needsInputReset = true;
     }
@@ -309,11 +454,15 @@ public final class BehaviorState implements DisposableAttachment {
         ensureActive();
         targetName = null;
         resetTargetVelocityPrediction();
+        resetTargetPlayerLookup();
         gotoX = x;
         gotoY = y;
         gotoZ = z;
         targetLostTicks = 0;
         guardThreatEntityId = -1;
+        guardThreatScanInitialized = false;
+        engineeringState.stopClear();
+        engineeringState.requestBridgeCancel();
         mode = BehaviorMode.GOTO;
         needsInputReset = true;
     }
@@ -322,8 +471,12 @@ public final class BehaviorState implements DisposableAttachment {
         ensureActive();
         targetName = requireName(playerName);
         resetTargetVelocityPrediction();
+        resetTargetPlayerLookup();
         targetLostTicks = 0;
         guardThreatEntityId = -1;
+        guardThreatScanInitialized = false;
+        engineeringState.stopClear();
+        engineeringState.requestBridgeCancel();
         mode = BehaviorMode.ATTACK;
         needsInputReset = true;
     }
@@ -332,9 +485,13 @@ public final class BehaviorState implements DisposableAttachment {
         ensureActive();
         targetName = requireName(playerName);
         resetTargetVelocityPrediction();
+        resetTargetPlayerLookup();
         guardRadius = radius;
         targetLostTicks = 0;
         guardThreatEntityId = -1;
+        guardThreatScanInitialized = false;
+        engineeringState.stopClear();
+        engineeringState.requestBridgeCancel();
         mode = BehaviorMode.GUARD;
         needsInputReset = true;
     }
@@ -347,8 +504,13 @@ public final class BehaviorState implements DisposableAttachment {
         mode = BehaviorMode.IDLE;
         targetName = null;
         resetTargetVelocityPrediction();
+        resetTargetPlayerLookup();
         targetLostTicks = 0;
         guardThreatEntityId = -1;
+        guardThreatScanInitialized = false;
+        smoothCameraHelper.reset();
+        engineeringState.stopClear();
+        engineeringState.requestBridgeCancel();
         needsInputReset = true;
     }
 
@@ -572,6 +734,61 @@ public final class BehaviorState implements DisposableAttachment {
         return true;
     }
 
+    /** Returns whether a recent probe is still useful for nearly the same heading and nearby position. */
+    public synchronized boolean hasReusableMovementHazardProbe(
+        long currentTick,
+        double x,
+        double z,
+        double directionX,
+        double directionZ
+    ) {
+        if (disposed || !movementHazardProbeValid || !Double.isFinite(x) || !Double.isFinite(z)
+            || !Double.isFinite(directionX) || !Double.isFinite(directionZ)) {
+            return false;
+        }
+        var age = currentTick - movementHazardProbeTick;
+        if (age < 0L || age > 2L) {
+            return false;
+        }
+        var dx = x - movementHazardProbeX;
+        var dz = z - movementHazardProbeZ;
+        var movementSquared = dx * dx + dz * dz;
+        var headingDot = directionX * movementHazardProbeDirectionX
+            + directionZ * movementHazardProbeDirectionZ;
+        return Double.isFinite(movementSquared) && movementSquared <= 1.0D && headingDot >= 0.95D;
+    }
+
+    public boolean movementHazardProbeResult() {
+        return movementHazardProbeResult;
+    }
+
+    public synchronized void recordMovementHazardProbe(
+        long tick,
+        double x,
+        double z,
+        double directionX,
+        double directionZ,
+        boolean hazardous
+    ) {
+        if (disposed || !Double.isFinite(x) || !Double.isFinite(z)
+            || !Double.isFinite(directionX) || !Double.isFinite(directionZ)) {
+            movementHazardProbeValid = false;
+            return;
+        }
+        movementHazardProbeTick = tick;
+        movementHazardProbeX = x;
+        movementHazardProbeZ = z;
+        movementHazardProbeDirectionX = directionX;
+        movementHazardProbeDirectionZ = directionZ;
+        movementHazardProbeResult = hazardous;
+        movementHazardProbeValid = true;
+    }
+
+    public synchronized void clearMovementHazardProbe() {
+        movementHazardProbeValid = false;
+        movementHazardProbeResult = false;
+    }
+
     /** Returns true only the first tick a hazard is observed; clears when safe again. */
     public synchronized boolean markMovementHazard(boolean hazardous) {
         if (!hazardous) {
@@ -666,6 +883,10 @@ public final class BehaviorState implements DisposableAttachment {
         targetName = null;
         targetLostTicks = 0;
         guardThreatEntityId = -1;
+        resetTargetPlayerLookup();
+        guardThreatScanInitialized = false;
+        movementHazardProbeValid = false;
+        movementHazardProbeResult = false;
         clearEatingSession();
         shieldBlocking = false;
         shieldReleaseTicks = 0;
@@ -674,6 +895,8 @@ public final class BehaviorState implements DisposableAttachment {
         offhandSwapPending = false;
         nextOffhandThreatScanTick = 0L;
         nextShieldThreatScanTick = 0L;
+        offhandThreatScanInitialized = false;
+        shieldThreatScanInitialized = false;
         offhandEntityThreatDetected = false;
         movementAttemptTicks = 0;
         sidestepTicks = 0;
@@ -686,6 +909,8 @@ public final class BehaviorState implements DisposableAttachment {
         smoothedTargetVelocityZ = 0.0D;
         hasMovementSnapshot = false;
         hazardWarningActive = false;
+        smoothCameraHelper.setEnabled(false);
+        engineeringState.dispose();
         needsInputReset = false;
     }
 
@@ -704,6 +929,11 @@ public final class BehaviorState implements DisposableAttachment {
         if (disposed) {
             throw new IllegalStateException("BehaviorState has been disposed");
         }
+    }
+
+    private void resetTargetPlayerLookup() {
+        targetPlayerUuid = null;
+        targetNameLookupAttempted = false;
     }
 
     private void resetTargetVelocityPrediction() {

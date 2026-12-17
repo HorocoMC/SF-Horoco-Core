@@ -70,6 +70,17 @@ class BehaviorStateTest {
     }
 
     @Test
+    void fullEntityScansAreStaggeredWhileCachedTargetsRemainAvailable() {
+        var state = new BehaviorState();
+        assertTrue(state.shouldLookupTargetByName(false));
+        assertFalse(state.shouldLookupTargetByName(false));
+        assertTrue(state.shouldLookupTargetByName(true));
+        assertTrue(state.shouldScanGuardThreats(false));
+        assertFalse(state.shouldScanGuardThreats(false));
+        assertTrue(state.shouldScanGuardThreats(true));
+    }
+
+    @Test
     void offhandThreatSnapshotCanBeReusedBetweenBoundedEntityScans() {
         var state = new BehaviorState();
         assertTrue(state.shouldScanOffhandThreats(1L));
@@ -131,6 +142,19 @@ class BehaviorStateTest {
         assertFalse(state.markMovementHazard(true));
         assertFalse(state.markMovementHazard(false));
         assertTrue(state.markMovementHazard(true));
+    }
+
+    @Test
+    void movementHazardProbeIsReusedOnlyForRecentNearbySimilarHeadings() {
+        var state = new BehaviorState();
+        state.recordMovementHazardProbe(10L, 5.0D, 8.0D, 0.0D, 1.0D, true);
+
+        assertTrue(state.hasReusableMovementHazardProbe(12L, 5.5D, 8.0D, 0.0D, 1.0D));
+        assertTrue(state.movementHazardProbeResult());
+        assertFalse(state.hasReusableMovementHazardProbe(13L, 5.5D, 8.0D, 0.0D, 1.0D));
+        assertFalse(state.hasReusableMovementHazardProbe(11L, 5.5D, 8.0D, 1.0D, 0.0D));
+        state.clearMovementHazardProbe();
+        assertFalse(state.hasReusableMovementHazardProbe(11L, 5.0D, 8.0D, 0.0D, 1.0D));
     }
 
     @Test

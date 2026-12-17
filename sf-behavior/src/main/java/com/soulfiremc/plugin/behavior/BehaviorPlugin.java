@@ -2,8 +2,10 @@ package com.soulfiremc.plugin.behavior;
 
 import com.soulfiremc.plugin.behavior.api.BehaviorAPI;
 import com.soulfiremc.plugin.behavior.command.AttackCommand;
-import com.soulfiremc.sfcore.api.command.ISubCommand;
 import com.soulfiremc.plugin.behavior.command.BehaviorConfigCommand;
+import com.soulfiremc.plugin.behavior.command.BuildCommand;
+import com.soulfiremc.plugin.behavior.command.CameraCommand;
+import com.soulfiremc.sfcore.api.command.ISubCommand;
 import com.soulfiremc.plugin.behavior.command.FollowCommand;
 import com.soulfiremc.plugin.behavior.command.GotoCommand;
 import com.soulfiremc.plugin.behavior.command.GuardCommand;
@@ -14,7 +16,8 @@ import com.soulfiremc.plugin.behavior.controller.FollowController;
 import com.soulfiremc.plugin.behavior.controller.GotoController;
 import com.soulfiremc.plugin.behavior.controller.GuardController;
 import com.soulfiremc.plugin.behavior.controller.MovementHelper;
-import com.soulfiremc.plugin.behavior.state.BehaviorMode;
+import com.soulfiremc.plugin.behavior.engineering.BridgingHelper;
+import com.soulfiremc.plugin.behavior.engineering.ObstacleClearer;
 import com.soulfiremc.plugin.behavior.state.BehaviorState;
 import com.soulfiremc.plugin.behavior.survival.AutoEatController;
 import com.soulfiremc.plugin.behavior.survival.AutoShieldController;
@@ -42,7 +45,9 @@ public final class BehaviorPlugin extends ExternalPlugin {
         new GuardCommand(),
         new StopCommand(),
         new StatusCommand(),
-        new BehaviorConfigCommand()
+        new BehaviorConfigCommand(),
+        new CameraCommand(),
+        new BuildCommand()
     };
     private final EventBus.BotTickCallback tickListener = this::onBotTick;
     private volatile boolean active;
@@ -51,7 +56,7 @@ public final class BehaviorPlugin extends ExternalPlugin {
         super(new PluginInfo(
             "sf-behavior",
             "1.0.1",
-            "Per-Bot follow, navigation, combat, guard, and survival behavior controllers.",
+            "Per-Bot navigation, survival, smooth-camera, and safe PvE engineering controllers.",
             "SoulFire",
             "AGPL-3.0-only",
             "https://github.com/HorocoMC/SoulFire-Core"
@@ -116,6 +121,29 @@ public final class BehaviorPlugin extends ExternalPlugin {
         LOGGER.info("sf-behavior disabled; queued Bot-thread state restoration");
     }
 
+    /** Consumes a mode/feature-change request that may invalidate a pending bridge placement. */
+    static boolean consumeBridgeCancellationRequest(BehaviorState state) {
+        if (state == null) {
+            return false;
+        }
+        var engineering = state.engineeringState();
+        return engineering.consumeBridgeCancelRequest()
+            || (!state.bridgeEnabled() && engineering.bridgePlacementPending());
+    }
+
+    /**
+     * Runs obstacle clearing and the active navigation/combat mode only when bridge cancellation
+     * did not claim this tick. The first condition short-circuits before either can move the Bot.
+     */
+    static boolean shouldRunMovementControllers(
+        boolean bridgeMustHoldAtEdge,
+        BotContext context,
+        BehaviorState state,
+        LocalPlayer player
+    ) {
+        return !bridgeMustHoldAtEdge && !ObstacleClearer.tick(context, state, player);
+    }
+
     private static void releaseStateOnTick(BotContext context) {
         if (context == null || context.isClosed()) {
             return;
@@ -165,6 +193,9 @@ public final class BehaviorPlugin extends ExternalPlugin {
         if (state.consumeInputResetRequest()) {
             MovementHelper.clearInput(context, state);
         }
+        var bridgeCancellationRequested = consumeBridgeCancellationRequest(state);
+        var bridgeMustHoldAtEdge = bridgeCancellationRequested
+            && BridgingHelper.cancelForTick(context, state, player);
 
         var offhandAction = OffhandManager.tick(context, state, player);
         if (!offhandAction) {
@@ -172,14 +203,16 @@ public final class BehaviorPlugin extends ExternalPlugin {
         }
         AutoShieldController.tick(context, state, player);
 
-        switch (state.mode()) {
-            case IDLE -> {
-                // Survival controllers continue to run while no movement/combat behavior is active.
+        if (shouldRunMovementControllers(bridgeMustHoldAtEdge, context, state, player)) {
+            switch (state.mode()) {
+                case IDLE -> {
+                    // Survival controllers continue to run while no movement/combat behavior is active.
+                }
+                case FOLLOW -> FollowController.tick(context, state, player);
+                case GOTO -> GotoController.tick(context, state, player);
+                case ATTACK -> CombatController.tickPlayerTarget(context, state, player);
+                case GUARD -> GuardController.tick(context, state, player);
             }
-            case FOLLOW -> FollowController.tick(context, state, player);
-            case GOTO -> GotoController.tick(context, state, player);
-            case ATTACK -> CombatController.tickPlayerTarget(context, state, player);
-            case GUARD -> GuardController.tick(context, state, player);
         }
 
         // Also handle one-shot reset requests created by a controller that completed this tick.
@@ -196,6 +229,8 @@ public final class BehaviorPlugin extends ExternalPlugin {
             var bot = context.connection();
             var minecraft = bot.minecraft();
             LocalPlayer player = minecraft == null ? null : minecraft.player;
+            BridgingHelper.cancel(context, state, player);
+            ObstacleClearer.cancel(context, state, player);
             if (player != null) {
                 AutoShieldController.stopBlocking(context, state, player);
                 AutoEatController.stop(context, state, player);

@@ -36,8 +36,6 @@ public final class ElytraController {
     private static final double FORWARD_RAYCAST_DISTANCE = 8.0D;
     private static final double OBSTACLE_DETECTION_DISTANCE_SQUARED = 49.0D;
     private static final double OBSTACLE_ESCAPE_DISTANCE = 6.0D;
-    private static final double MIN_ROCKET_DISTANCE_SQUARED = 32.0D * 32.0D;
-    private static final double ROCKET_SPEED_TRIGGER_SQUARED = 49.0D;
 
     private ElytraController() {
     }
@@ -71,7 +69,7 @@ public final class ElytraController {
         double targetY;
         double targetZ;
         if (state.mode() == ElytraState.FlightMode.FOLLOW) {
-            Player target = EntityFinder.findOnlinePlayerOrNull(player, state.targetName());
+            Player target = findFollowTarget(context, state, player);
             if (target == null || target == player) {
                 clearOwnedFlightControls(context);
                 if (state.incrementTargetLostTicks() >= MAX_TARGET_LOST_TICKS) {
@@ -122,7 +120,14 @@ public final class ElytraController {
             return;
         }
         if (landingApproach) {
-            targetY += horizontalDistanceSquared > LANDING_FINAL_DISTANCE_SQUARED ? 3.0D : 1.0D;
+            if (player.isFallFlying()) {
+                var velocity = player.getDeltaMovement();
+                var flareLift = ElytraFlightMath.landingFlareLift(
+                    player.getX(), player.getZ(), targetX, targetZ, velocity.x, velocity.z);
+                targetY = Math.max(targetY + 1.0D, player.getY() + flareLift);
+            } else {
+                targetY += 1.0D;
+            }
         }
 
         if (!ensureElytraEquipped(context, state, player, ActionPriority.ELYTRA_FLIGHT, FLIGHT_OWNER, false)) {
@@ -395,7 +400,7 @@ public final class ElytraController {
             safeTargetZ = player.getZ() + look.z * 3.0D + look.x * OBSTACLE_ESCAPE_DISTANCE * side;
         }
         faceToward(context, state, player, safeTargetX, safeTargetY, safeTargetZ, priority, ownerId);
-        setFlightInputs(context, jump);
+        setFlightInputs(context, jump, state.landingFlareActive() && player.isFallFlying());
     }
 
     private static boolean forwardObstacleDetected(LocalPlayer player) {
@@ -445,24 +450,22 @@ public final class ElytraController {
             x, y, z,
             state.rotationScratch());
         var scratch = state.rotationScratch();
-        var yawDelta = wrapDegrees(scratch.yaw() - player.getYRot());
-        var pitchDelta = scratch.pitch() - player.getXRot();
-        var deltaSquared = yawDelta * yawDelta + pitchDelta * pitchDelta;
-        var maximumSquared = 45.0F * 45.0F;
-        if (deltaSquared > maximumSquared) {
-            var scale = 45.0F / (float) Math.sqrt(deltaSquared);
-            yawDelta *= scale;
-            pitchDelta *= scale;
-        }
-        var yaw = player.getYRot() + yawDelta;
-        player.setYRot(yaw);
-        player.setXRot(player.getXRot() + pitchDelta);
-        player.setYHeadRot(yaw);
+        ElytraFlightMath.limitRotation(
+            player.getYRot(),
+            player.getXRot(),
+            scratch.yaw(),
+            scratch.pitch(),
+            state.landingFlareActive() && player.isFallFlying(),
+            scratch);
+        player.setYRot(scratch.yaw());
+        player.setXRot(scratch.pitch());
+        player.setYHeadRot(scratch.yaw());
     }
 
-    private static void setFlightInputs(BotContext context, boolean jump) {
+    private static void setFlightInputs(BotContext context, boolean jump, boolean landingFlare) {
         var control = context.connection().controlState();
-        control.up(true);
+        // Releasing forward acceleration during flare lets Elytra drag work with the nose-up bias.
+        control.up(!landingFlare);
         control.down(false);
         control.left(false);
         control.right(false);
@@ -497,10 +500,9 @@ public final class ElytraController {
     }
 
     private static boolean shouldBoost(ElytraState state, LocalPlayer player, double distanceSquared) {
-        if (state.rocketCooldownRemaining() > 0 || distanceSquared <= MIN_ROCKET_DISTANCE_SQUARED) {
-            return false;
-        }
-        return player.getDeltaMovement().lengthSqr() < ROCKET_SPEED_TRIGGER_SQUARED;
+        var velocity = player.getDeltaMovement();
+        return velocity != null && ElytraFlightMath.shouldBoost(
+            state.rocketCooldownRemaining(), velocity.lengthSqr(), distanceSquared);
     }
 
     private static boolean useRocket(
@@ -545,7 +547,7 @@ public final class ElytraController {
                 }
                 state.beginRocketRestore(previousHotbarSlot, previousHotbarSlot, sourceMenuSlot, true);
                 var currentPlayer = playerFor(context);
-                if (currentPlayer != null && shouldUseRocketNow(state, currentPlayer)
+                if (currentPlayer != null && shouldUseRocketNow(context, state, currentPlayer)
                     && !foodActionOwnsMainHand(context)) {
                     usePreparedRocket(context, state, currentPlayer, priority, ownerId);
                 } else if (currentPlayer != null) {
@@ -561,7 +563,7 @@ public final class ElytraController {
                     && !foodActionOwnsMainHand(tickContext)
                     && !currentPlayer.hasContainerOpen()
                     && currentPlayer.inventoryMenu.getCarried().isEmpty()
-                    && shouldUseRocketNow(state, currentPlayer);
+                    && shouldUseRocketNow(tickContext, state, currentPlayer);
             },
             () -> {
                 var currentPlayer = playerFor(context);
@@ -629,7 +631,22 @@ public final class ElytraController {
         return -1;
     }
 
-    private static boolean shouldUseRocketNow(ElytraState state, LocalPlayer player) {
+    private static Player findFollowTarget(BotContext context, ElytraState state, LocalPlayer player) {
+        var targetName = state.targetName();
+        var cached = EntityFinder.findOnlinePlayerByUuid(player, targetName, state.targetPlayerUuid());
+        if (cached != null) {
+            return cached;
+        }
+        if (context == null || context.isClosed()
+            || !state.shouldLookupTargetByName(context.tickScheduler().isStaggeredTick(3))) {
+            return null;
+        }
+        var target = EntityFinder.findOnlinePlayerOrNull(player, targetName);
+        state.setTargetPlayerUuid(target == null ? null : target.getUUID());
+        return target;
+    }
+
+    private static boolean shouldUseRocketNow(BotContext context, ElytraState state, LocalPlayer player) {
         if (!player.isFallFlying() || state.rocketCooldownRemaining() > 0) {
             return false;
         }
@@ -644,7 +661,7 @@ public final class ElytraController {
         if (state.mode() == ElytraState.FlightMode.TO) {
             distanceSquared = player.distanceToSqr(state.targetX(), state.targetY(), state.targetZ());
         } else {
-            Player target = EntityFinder.findOnlinePlayerOrNull(player, state.targetName());
+            Player target = findFollowTarget(context, state, player);
             if (target == null || target == player) {
                 return false;
             }
@@ -832,17 +849,6 @@ public final class ElytraController {
     ) {
         return context != null && !context.isClosed()
             && context.resourceLock().tryAcquire(resource, ownerId, priority);
-    }
-
-    private static float wrapDegrees(float angle) {
-        var wrapped = angle % 360.0F;
-        if (wrapped >= 180.0F) {
-            wrapped -= 360.0F;
-        }
-        if (wrapped < -180.0F) {
-            wrapped += 360.0F;
-        }
-        return wrapped;
     }
 
     private static boolean foodActionOwnsMainHand(BotContext context) {

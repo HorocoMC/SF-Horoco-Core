@@ -7,7 +7,6 @@ import com.soulfiremc.sfcore.api.CoreAPI;
 import com.soulfiremc.sfcore.api.context.ActionPriority;
 import com.soulfiremc.sfcore.api.context.BotContext;
 import com.soulfiremc.sfcore.api.context.BotResourceLock;
-import com.soulfiremc.sfcore.api.math.EntityFinder;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
@@ -25,7 +24,7 @@ public final class CombatController {
 
     public static void tickPlayerTarget(BotContext context, BehaviorState state, LocalPlayer player) {
         var targetName = state.targetName();
-        Player target = EntityFinder.findOnlinePlayerOrNull(player, targetName);
+        Player target = BehaviorTargetFinder.find(context, state, player, targetName);
         if (target == null || target == player) {
             MovementHelper.clearInput(context, state);
             if (state.incrementTargetLostTicks() >= MAX_TARGET_LOST_TICKS) {

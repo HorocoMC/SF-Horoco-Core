@@ -2,7 +2,6 @@ package com.soulfiremc.plugin.behavior.controller;
 
 import com.soulfiremc.plugin.behavior.state.BehaviorState;
 import com.soulfiremc.sfcore.api.context.BotContext;
-import com.soulfiremc.sfcore.api.math.EntityFinder;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.world.entity.player.Player;
 
@@ -15,7 +14,7 @@ public final class FollowController {
 
     public static void tick(BotContext context, BehaviorState state, LocalPlayer player) {
         var targetName = state.targetName();
-        Player target = EntityFinder.findOnlinePlayerOrNull(player, targetName);
+        Player target = BehaviorTargetFinder.find(context, state, player, targetName);
         if (target == null || target == player) {
             MovementHelper.clearInput(context, state);
             if (state.incrementTargetLostTicks() >= MAX_TARGET_LOST_TICKS) {

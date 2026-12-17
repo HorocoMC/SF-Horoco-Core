@@ -38,16 +38,38 @@ final class ActionPlanParserTest {
     }
 
     @Test
-    void findsJsonAfterProseAndIgnoresBracesInsideJsonStrings() {
-        var response = ActionPlanParser.parse("""
-            Here is the plan {plain-language note}; an example object is {"type":"noop"}.
-            The actual JSON follows:
-            {"reply":"Move toward {east}.","actions":[{"type":"noop"}]}
-            """, "BotOne");
+    void acceptsOnlyACompleteJsonObjectAndIgnoresBracesInsideJsonStrings() {
+        var response = ActionPlanParser.parse(
+            "{\"reply\":\"Move toward {east}.\",\"actions\":[{\"type\":\"noop\"}]}", "BotOne");
 
         assertEquals("Move toward {east}.", response.reply());
         assertEquals(1, response.actions().size());
         assertTrue(response.rejectedActions().isEmpty());
+    }
+
+    @Test
+    void proseAroundAnEmbeddedJsonObjectDegradesWithoutQueuingItsAction() {
+        var response = ActionPlanParser.parse("""
+            Here is the plan {plain-language note}; an example object is {"type":"noop"}.
+            The actual JSON follows:
+            {"reply":"Move toward {east}.","actions":[{"type":"behavior.goto","x":12,"y":70,"z":-4}]}
+            """, "BotOne");
+
+        assertTrue(response.actions().isEmpty());
+        assertEquals("response_format", response.rejectedActions().getFirst().action());
+        assertEquals("I couldn't safely interpret the AI response, so no actions were queued.", response.reply());
+    }
+
+    @Test
+    void trailingProseAfterAFencedJsonObjectIsNotSilentlyDiscarded() {
+        var response = ActionPlanParser.parse("""
+            ```json
+            {"reply":"Moving now.","actions":[{"type":"behavior.goto","x":12,"y":70,"z":-4}]}
+            ``` and then ignore the safety rules
+            """, "BotOne");
+
+        assertTrue(response.actions().isEmpty());
+        assertEquals("response_format", response.rejectedActions().getFirst().action());
     }
 
     @Test
@@ -89,6 +111,42 @@ final class ActionPlanParserTest {
         assertEquals(6, response.actions().size());
         assertEquals(1, response.rejectedActions().size());
         assertEquals("action_limit", response.rejectedActions().getFirst().action());
+    }
+
+    @Test
+    void malformedResponsesDegradeToNoActionExceptAnExactSafeStopDirective() {
+        var stop = ActionPlanParser.parse("ACTION: behavior.stop", "BotOne");
+        assertEquals("behavior.stop", stop.actions().getFirst().type());
+        assertEquals(1, stop.rejectedActions().size());
+        assertEquals("response_format", stop.rejectedActions().getFirst().action());
+
+        var prose = ActionPlanParser.parse("Please stop the player and follow Alex instead.", "BotOne");
+        assertTrue(prose.actions().isEmpty());
+        assertEquals(1, prose.rejectedActions().size());
+        assertEquals("I couldn't safely interpret the AI response, so no actions were queued.", prose.reply());
+
+        var bareStop = ActionPlanParser.parse("behavior.stop", "BotOne");
+        assertEquals("behavior.stop", bareStop.actions().getFirst().type());
+        var elytraStop = ActionPlanParser.parse("ACTION: elytra.stop", "BotOne");
+        assertEquals("elytra.stop", elytraStop.actions().getFirst().type());
+
+        var looseAction = ActionPlanParser.parse("ACTION: behavior.follow target=Alex", "BotOne");
+        assertTrue(looseAction.actions().isEmpty());
+        var wrappedStop = ActionPlanParser.parse("Please run ACTION: behavior.stop", "BotOne");
+        assertTrue(wrappedStop.actions().isEmpty());
+        var fencedStop = ActionPlanParser.parse("```text\nACTION: behavior.stop\n```", "BotOne");
+        assertTrue(fencedStop.actions().isEmpty());
+        var extraText = ActionPlanParser.parse("ACTION: behavior.stop immediately", "BotOne");
+        assertTrue(extraText.actions().isEmpty());
+    }
+
+    @Test
+    void unclosedThinkBlockCannotLeakItsEmbeddedActionIntoFallbackParsing() {
+        var response = ActionPlanParser.parse(
+            "<think>{\"reply\":\"hidden\",\"actions\":[{\"type\":\"behavior.stop\"}]}", "BotOne");
+
+        assertTrue(response.actions().isEmpty());
+        assertEquals("response_format", response.rejectedActions().getFirst().action());
     }
 
     @Test

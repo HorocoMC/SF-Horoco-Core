@@ -8,6 +8,7 @@ import net.minecraft.world.level.Level;
 
 import java.util.List;
 import java.util.Optional;
+import java.util.UUID;
 
 /**
  * 针对 SoulFire Bot 当前 ClientLevel 的严格在线玩家查找器。
@@ -32,6 +33,21 @@ public final class EntityFinder {
      */
     public static Optional<Player> findOnlinePlayer(LocalPlayer self, String name) {
         return Optional.ofNullable(findOnlinePlayerOrNull(self, name));
+    }
+
+    /**
+     * 按缓存 UUID 在当前 ClientLevel 中执行 O(1) 查找，不创建 Optional 或遍历玩家列表。
+     *
+     * <p>即使 UUID 命中，仍重新检查名称、世界、移除、生命值和旁观者状态；UUID 缓存不能绕过
+     * 在线实体有效性验证。</p>
+     */
+    public static Player findOnlinePlayerByUuid(LocalPlayer self, String name, UUID playerUuid) {
+        if (self == null || name == null || name.isBlank() || playerUuid == null
+            || !(self.level() instanceof ClientLevel clientLevel)) {
+            return null;
+        }
+        var target = clientLevel.getPlayerByUUID(playerUuid);
+        return isValidPlayer(target, self.level(), name) ? target : null;
     }
 
     /**
@@ -111,27 +127,23 @@ public final class EntityFinder {
                 // 若原生列表在遍历期间被缩短，返回当前已可见范围内的安全结果。
                 break;
             }
-            if (target == null) {
-                continue;
-            }
-
-            var targetLevel = target.level();
-            if (targetLevel == null || targetLevel != expectedLevel) {
-                continue;
-            }
-            if (target.isRemoved() || !target.isAlive() || target.getHealth() <= 0.0F || target.isSpectator()) {
-                continue;
-            }
-
-            var displayName = target.getName();
-            if (displayName == null) {
-                continue;
-            }
-            var plainName = displayName.getString();
-            if (plainName != null && plainName.equalsIgnoreCase(requestedName)) {
+            if (isValidPlayer(target, expectedLevel, requestedName)) {
                 return target;
             }
         }
         return null;
+    }
+
+    private static boolean isValidPlayer(Player target, Level expectedLevel, String requestedName) {
+        if (target == null || target.level() != expectedLevel
+            || target.isRemoved() || !target.isAlive() || target.getHealth() <= 0.0F || target.isSpectator()) {
+            return false;
+        }
+        var displayName = target.getName();
+        if (displayName == null) {
+            return false;
+        }
+        var plainName = displayName.getString();
+        return plainName != null && plainName.equalsIgnoreCase(requestedName);
     }
 }

@@ -2,7 +2,6 @@ package com.soulfiremc.plugin.behavior.controller;
 
 import com.soulfiremc.plugin.behavior.state.BehaviorState;
 import com.soulfiremc.sfcore.api.context.BotContext;
-import com.soulfiremc.sfcore.api.math.EntityFinder;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.world.entity.Entity;
@@ -21,7 +20,7 @@ public final class GuardController {
 
     public static void tick(BotContext context, BehaviorState state, LocalPlayer player) {
         var targetName = state.targetName();
-        Player protectedPlayer = EntityFinder.findOnlinePlayerOrNull(player, targetName);
+        Player protectedPlayer = BehaviorTargetFinder.find(context, state, player, targetName);
         if (protectedPlayer == null || protectedPlayer == player) {
             state.setGuardThreatEntityId(-1);
             MovementHelper.clearInput(context, state);
@@ -39,36 +38,43 @@ public final class GuardController {
 
         var radius = state.guardRadius();
         var radiusSquared = radius * radius;
-        LivingEntity nearestThreat = null;
-        var nearestDistanceSquared = Double.POSITIVE_INFINITY;
-        for (Entity entity : level.entitiesForRendering()) {
-            if (!(entity instanceof LivingEntity candidate)
-                || candidate == player
-                || candidate == protectedPlayer
-                || candidate.isRemoved()
-                || !candidate.isAlive()
-                || candidate.level() != player.level()
-                || !isThreat(player, protectedPlayer, candidate)) {
-                continue;
-            }
+        LivingEntity nearestThreat = findCachedThreat(
+            level, state.guardThreatEntityId(), player, protectedPlayer, radiusSquared);
+        var shouldRescan = state.shouldScanGuardThreats(
+            context.tickScheduler().isStaggeredTick(3));
+        if (shouldRescan) {
+            nearestThreat = null;
+            var nearestDistanceSquared = Double.POSITIVE_INFINITY;
+            for (Entity entity : level.entitiesForRendering()) {
+                if (!(entity instanceof LivingEntity candidate)
+                    || candidate == player
+                    || candidate == protectedPlayer
+                    || candidate.isRemoved()
+                    || !candidate.isAlive()
+                    || candidate.level() != player.level()
+                    || !isThreat(player, protectedPlayer, candidate)) {
+                    continue;
+                }
 
-            var protectedDistanceSquared = candidate.distanceToSqr(protectedPlayer);
-            if (protectedDistanceSquared > radiusSquared) {
-                continue;
+                var protectedDistanceSquared = candidate.distanceToSqr(protectedPlayer);
+                if (protectedDistanceSquared > radiusSquared) {
+                    continue;
+                }
+                if (protectedDistanceSquared < nearestDistanceSquared) {
+                    nearestDistanceSquared = protectedDistanceSquared;
+                    nearestThreat = candidate;
+                }
             }
-            if (protectedDistanceSquared < nearestDistanceSquared) {
-                nearestDistanceSquared = protectedDistanceSquared;
-                nearestThreat = candidate;
-            }
+            state.setGuardThreatEntityId(nearestThreat == null ? -1 : nearestThreat.getId());
+        } else if (nearestThreat == null && state.guardThreatEntityId() >= 0) {
+            state.setGuardThreatEntityId(-1);
         }
 
         if (nearestThreat != null) {
-            state.setGuardThreatEntityId(nearestThreat.getId());
             CombatController.engageThreat(context, state, player, nearestThreat);
             return;
         }
 
-        state.setGuardThreatEntityId(-1);
         var followDistanceSquared = player.distanceToSqr(protectedPlayer);
         MovementHelper.faceTowardEntity(context, state, player, protectedPlayer, state.rotationScratch());
         if (followDistanceSquared <= FOLLOW_STOP_DISTANCE * FOLLOW_STOP_DISTANCE) {
@@ -81,6 +87,28 @@ public final class GuardController {
             context, state, player,
             followDistanceSquared > sprintDistance * sprintDistance,
             player.horizontalCollision);
+    }
+
+    private static LivingEntity findCachedThreat(
+        ClientLevel level,
+        int entityId,
+        LocalPlayer self,
+        Player protectedPlayer,
+        double radiusSquared
+    ) {
+        if (entityId < 0) {
+            return null;
+        }
+        var resolved = level.getEntity(entityId);
+        if (!(resolved instanceof LivingEntity entity)) {
+            return null;
+        }
+        if (entity == self || entity == protectedPlayer || entity.isRemoved() || !entity.isAlive()
+            || entity.level() != self.level() || !isThreat(self, protectedPlayer, entity)
+            || entity.distanceToSqr(protectedPlayer) > radiusSquared) {
+            return null;
+        }
+        return entity;
     }
 
     private static boolean isThreat(LocalPlayer self, Player protectedPlayer, LivingEntity candidate) {

@@ -1,5 +1,7 @@
 package com.soulfiremc.plugin.behavior.controller;
 
+import com.soulfiremc.plugin.behavior.engineering.BridgingHelper;
+import com.soulfiremc.plugin.behavior.engineering.ScaffoldingHelper;
 import com.soulfiremc.plugin.behavior.state.BehaviorState;
 import com.soulfiremc.sfcore.api.context.ActionPriority;
 import com.soulfiremc.sfcore.api.context.BotContext;
@@ -65,6 +67,20 @@ public final class MovementHelper {
         var bot = context.connection();
         var minecraft = bot.minecraft();
         var player = minecraft == null ? null : minecraft.player;
+        if (state != null && player != null
+            && BridgingHelper.handle(context, state, player, forward, backward, left, right)) {
+            state.markMovementHazard(false);
+            state.clearMovementHazardProbe();
+            state.updateMovementProgress(0.0D, 0.0D, false);
+            return true;
+        }
+        if (state != null && player != null
+            && ScaffoldingHelper.handle(context, state, player, forward, backward, left, right)) {
+            state.markMovementHazard(false);
+            state.clearMovementHazardProbe();
+            state.updateMovementProgress(0.0D, 0.0D, false);
+            return true;
+        }
         if (state != null && player != null && shouldBrakeForHazard(
             context, state, player, forward, backward, left, right)) {
             bot.controlState().resetAll();
@@ -194,23 +210,32 @@ public final class MovementHelper {
 
         var currentYaw = player.getYRot();
         var currentPitch = player.getXRot();
-        var yawDelta = wrapDegrees(scratch.yaw() - currentYaw);
-        var pitchDelta = scratch.pitch() - currentPitch;
-        var deltaSquared = yawDelta * yawDelta + pitchDelta * pitchDelta;
-        var maxDeltaSquared = maxDegreesPerTick * maxDegreesPerTick;
-        if (deltaSquared > maxDeltaSquared) {
-            var scale = maxDegreesPerTick / (float) Math.sqrt(deltaSquared);
-            yawDelta *= scale;
-            pitchDelta *= scale;
+        var requestedYaw = scratch.yaw();
+        var requestedPitch = scratch.pitch();
+        BehaviorState behaviorState = context.getAttachmentOrNull(BehaviorState.class);
+        if (behaviorState != null && behaviorState.smoothCameraHelper().isEnabled()) {
+            behaviorState.smoothCameraHelper().step(currentYaw, currentPitch, requestedYaw, requestedPitch,
+                maxDegreesPerTick, scratch);
+        } else {
+            var yawDelta = wrapDegrees(requestedYaw - currentYaw);
+            var pitchDelta = requestedPitch - currentPitch;
+            var deltaSquared = yawDelta * yawDelta + pitchDelta * pitchDelta;
+            var maxDeltaSquared = maxDegreesPerTick * maxDegreesPerTick;
+            if (deltaSquared > maxDeltaSquared) {
+                var scale = maxDegreesPerTick / (float) Math.sqrt(deltaSquared);
+                yawDelta *= scale;
+                pitchDelta *= scale;
+            }
+            scratch.set(currentYaw + yawDelta, currentPitch + pitchDelta);
         }
-        var newYaw = currentYaw + yawDelta;
-        var newPitch = currentPitch + pitchDelta;
+        var newYaw = scratch.yaw();
+        var newPitch = scratch.pitch();
         player.setYRot(newYaw);
         player.setXRot(newPitch);
         player.setYHeadRot(newYaw);
 
-        var remainingYaw = wrapDegrees(scratch.yaw() - newYaw);
-        var remainingPitch = scratch.pitch() - newPitch;
+        var remainingYaw = wrapDegrees(requestedYaw - newYaw);
+        var remainingPitch = requestedPitch - newPitch;
         return remainingYaw * remainingYaw + remainingPitch * remainingPitch;
     }
 
@@ -394,13 +419,21 @@ public final class MovementHelper {
     ) {
         if (player.isFallFlying() || !player.onGround()) {
             state.markMovementHazard(false);
+            state.clearMovementHazardProbe();
             return false;
         }
 
+        var level = player.level();
+        if (level == null) {
+            state.markMovementHazard(false);
+            state.clearMovementHazardProbe();
+            return false;
+        }
         var forwardInput = (forward ? 1.0D : 0.0D) - (backward ? 1.0D : 0.0D);
         var rightInput = (right ? 1.0D : 0.0D) - (left ? 1.0D : 0.0D);
         if (forwardInput == 0.0D && rightInput == 0.0D) {
             state.markMovementHazard(false);
+            state.clearMovementHazardProbe();
             return false;
         }
 
@@ -412,12 +445,24 @@ public final class MovementHelper {
         var directionX = forwardX * forwardInput + rightX * rightInput;
         var directionZ = forwardZ * forwardInput + rightZ * rightInput;
         var directionLength = Math.sqrt(directionX * directionX + directionZ * directionZ);
-        if (directionLength <= 0.0D) {
+        if (!Double.isFinite(directionLength) || directionLength <= 1.0E-9D) {
             state.markMovementHazard(false);
+            state.clearMovementHazardProbe();
             return false;
         }
         directionX /= directionLength;
         directionZ /= directionLength;
+
+        var currentTick = context.tickScheduler().tickCounter();
+        if (!context.tickScheduler().isStaggeredTick(3)
+            && state.hasReusableMovementHazardProbe(
+                currentTick, player.getX(), player.getZ(), directionX, directionZ)) {
+            var cachedHazard = state.movementHazardProbeResult();
+            if (state.markMovementHazard(cachedHazard)) {
+                context.connection().sendChatMessage("[sf-behavior] Unsafe gap or lava ahead; movement stopped.");
+            }
+            return cachedHazard;
+        }
 
         var probeX = (int) Math.floor(player.getX() + directionX * LOOKAHEAD_DISTANCE);
         var probeZ = (int) Math.floor(player.getZ() + directionZ * LOOKAHEAD_DISTANCE);
@@ -427,18 +472,23 @@ public final class MovementHelper {
         var lava = false;
         for (var depth = 0; depth < HAZARD_DEPTH; depth++) {
             position.set(probeX, probeY - depth, probeZ);
-            BlockState blockState = player.level().getBlockState(position);
+            if (!level.hasChunkAt(position)) {
+                break;
+            }
+            BlockState blockState = level.getBlockState(position);
             if (blockState.getFluidState().is(FluidTags.LAVA)) {
                 lava = true;
                 break;
             }
-            if (!blockState.getCollisionShape(player.level(), position).isEmpty()) {
+            if (!blockState.getCollisionShape(level, position).isEmpty()) {
                 supported = true;
                 break;
             }
         }
 
         var hazardous = lava || !supported;
+        state.recordMovementHazardProbe(
+            currentTick, player.getX(), player.getZ(), directionX, directionZ, hazardous);
         if (state.markMovementHazard(hazardous)) {
             context.connection().sendChatMessage("[sf-behavior] Unsafe gap or lava ahead; movement stopped.");
         }

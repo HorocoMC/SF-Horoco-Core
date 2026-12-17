@@ -201,7 +201,7 @@ public final class AiAgentService implements AutoCloseable {
         var result = askAsync(context, prompt, thinkForThisTurn, source);
         result.whenComplete((response, failure) -> {
             if (failure != null) {
-                queueChatMessage(context, "AI request failed. Check the provider settings and logs.");
+                queueChatMessage(context, failureChatMessage(unwrap(failure)));
                 return;
             }
             queueChatMessage(context, formatResponse(response));
@@ -318,6 +318,7 @@ public final class AiAgentService implements AutoCloseable {
                     synchronized (context) {
                         context.removeAttachment(ConversationMemory.class);
                         context.removeAttachment(PendingAiRequests.class);
+                        context.removeAttachment(AiRetryBackoff.class);
                     }
                 }
             }
@@ -353,8 +354,26 @@ public final class AiAgentService implements AutoCloseable {
             if (!active.get() || context.isClosed()) {
                 throw new CompletionException(new IllegalStateException("AI request was cancelled with its Bot context"));
             }
+            var backoff = aiRetryBackoff(context);
+            var nowNanos = System.nanoTime();
+            var remainingNanos = backoff.remainingDelayNanos(nowNanos);
+            if (remainingNanos > 0L) {
+                throw new CompletionException(new RetryBackoffActiveException(remainingNanos));
+            }
+
             var capturedContext = contextSnapshot.withSwarmContext();
-            var providerReply = providerClient.complete(config, capturedContext, messages, thinkForThisTurn);
+            final OpenAiCompatibleClient.ProviderReply providerReply;
+            try {
+                providerReply = providerClient.complete(config, capturedContext, messages, thinkForThisTurn);
+                backoff.recordSuccess();
+            } catch (RuntimeException failure) {
+                if (OpenAiCompatibleClient.isRetryableProviderFailure(failure)) {
+                    var delayNanos = backoff.recordFailure(System.nanoTime());
+                    LOGGER.warn("Temporary AI provider failure for Bot {}; retry backoff is {} ms",
+                        context.getBotName(), TimeUnit.NANOSECONDS.toMillis(delayNanos));
+                }
+                throw failure;
+            }
             var parsed = ActionPlanParser.parse(providerReply.content(), capturedContext.botName());
             return new ParsedRequest(parsed, providerReply.reasoningContent());
         }, virtualExecutor).thenCompose(parsed -> {
@@ -380,6 +399,20 @@ public final class AiAgentService implements AutoCloseable {
                 context.setAttachment(PendingAiRequests.class, pending);
             }
             return pending;
+        }
+    }
+
+    private AiRetryBackoff aiRetryBackoff(BotContext context) {
+        synchronized (context) {
+            if (!active.get() || context.isClosed()) {
+                throw new IllegalStateException("AI service or Bot context is closed");
+            }
+            var backoff = context.getAttachmentOrNull(AiRetryBackoff.class);
+            if (backoff == null) {
+                backoff = new AiRetryBackoff();
+                context.setAttachment(AiRetryBackoff.class, backoff);
+            }
+            return backoff;
         }
     }
 
@@ -490,6 +523,14 @@ public final class AiAgentService implements AutoCloseable {
         return remainder;
     }
 
+    private static String failureChatMessage(Throwable failure) {
+        if (failure instanceof RetryBackoffActiveException cooldown) {
+            var seconds = Math.max(1L, (cooldown.remainingNanos() + 999_999_999L) / 1_000_000_000L);
+            return "AI provider is cooling down after a temporary failure. Try again in " + seconds + " seconds.";
+        }
+        return "AI request failed. Check the provider settings and logs.";
+    }
+
     private static String formatResponse(AiAgentResponse response) {
         var result = response.reply();
         var queued = 0;
@@ -559,6 +600,20 @@ public final class AiAgentService implements AutoCloseable {
     private void ensureActive() {
         if (!active.get()) {
             throw new IllegalStateException("sf-ai-agent is disabled");
+        }
+    }
+
+    private static final class RetryBackoffActiveException extends IllegalStateException {
+        private final long remainingNanos;
+
+        private RetryBackoffActiveException(long remainingNanos) {
+            super("AI provider retry is delayed for "
+                + TimeUnit.NANOSECONDS.toMillis(remainingNanos) + " ms after a transient failure");
+            this.remainingNanos = Math.max(0L, remainingNanos);
+        }
+
+        private long remainingNanos() {
+            return remainingNanos;
         }
     }
 
