@@ -126,6 +126,19 @@ public final class SwarmCoordinator {
             releaseFormation(context, state);
             return;
         }
+
+        var tickScheduler = context.tickScheduler();
+        if (!state.hasCollisionAvoidanceSample() || tickScheduler.isStaggeredTick(3)) {
+            GLOBAL.collisionAvoidanceOffset(
+                state.normalizedBotName(), worldKey, player.getX(), player.getY(), player.getZ(),
+                player.getYRot(), nowNanos, state.collisionAvoidanceScratch());
+            state.updateCollisionAvoidance(
+                state.collisionAvoidanceScratch().x(), state.collisionAvoidanceScratch().z());
+        } else {
+            state.decayCollisionAvoidance();
+        }
+        target.set(target.x() + state.collisionAvoidanceX(), target.y(), target.z() + state.collisionAvoidanceZ());
+
         if (Math.abs(target.x()) > MAX_HORIZONTAL_COORDINATE
             || Math.abs(target.z()) > MAX_HORIZONTAL_COORDINATE) {
             state.clearTarget();

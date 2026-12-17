@@ -4,6 +4,8 @@ import com.soulfiremc.sfcore.api.context.DisposableAttachment;
 import com.soulfiremc.sfcore.api.math.RotationAngles;
 import net.minecraft.world.item.ItemStack;
 
+import java.util.UUID;
+
 /** Mutable flight, equipment-restore, rocket, and rescue state isolated to one BotContext. */
 public final class ElytraState implements DisposableAttachment {
     private volatile FlightMode mode = FlightMode.STOPPED;
@@ -11,6 +13,8 @@ public final class ElytraState implements DisposableAttachment {
     private volatile double targetY;
     private volatile double targetZ;
     private volatile String targetName;
+    private volatile UUID targetPlayerUuid;
+    private volatile boolean targetNameLookupAttempted;
     private volatile double stopDistance = 8.0D;
     private volatile int targetLostTicks;
     private volatile boolean autoRockets = true;
@@ -61,6 +65,28 @@ public final class ElytraState implements DisposableAttachment {
 
     public String targetName() {
         return targetName;
+    }
+
+    public UUID targetPlayerUuid() {
+        return targetPlayerUuid;
+    }
+
+    /** Uses cached UUIDs every tick and staggers full name scans across the Bot roster. */
+    public synchronized boolean shouldLookupTargetByName(boolean staggeredTick) {
+        if (disposed) {
+            return false;
+        }
+        if (!targetNameLookupAttempted || staggeredTick) {
+            targetNameLookupAttempted = true;
+            return true;
+        }
+        return false;
+    }
+
+    public synchronized void setTargetPlayerUuid(UUID playerUuid) {
+        if (!disposed) {
+            targetPlayerUuid = playerUuid;
+        }
     }
 
     public double stopDistance() {
@@ -180,6 +206,7 @@ public final class ElytraState implements DisposableAttachment {
             throw new IllegalArgumentException("flight coordinates are outside supported world bounds");
         }
         targetName = null;
+        resetTargetPlayerLookup();
         targetX = x;
         targetY = y;
         targetZ = z;
@@ -200,6 +227,7 @@ public final class ElytraState implements DisposableAttachment {
             throw new IllegalArgumentException("flight stop distance must be between 2 and 64 blocks");
         }
         targetName = playerName.strip();
+        resetTargetPlayerLookup();
         stopDistance = distance;
         targetLostTicks = 0;
         landingFlareActive = false;
@@ -216,6 +244,7 @@ public final class ElytraState implements DisposableAttachment {
         }
         mode = FlightMode.STOPPED;
         targetName = null;
+        resetTargetPlayerLookup();
         targetLostTicks = 0;
         landingFlareActive = false;
         obstacleAvoidanceTicks = 0;
@@ -431,6 +460,7 @@ public final class ElytraState implements DisposableAttachment {
         disposed = true;
         mode = FlightMode.STOPPED;
         targetName = null;
+        resetTargetPlayerLookup();
         targetLostTicks = 0;
         rocketCooldownRemaining = 0;
         takeoffRetryTicks = 0;
@@ -453,6 +483,11 @@ public final class ElytraState implements DisposableAttachment {
         elytraSourceMenuSlot = -1;
         originalChestStack = ItemStack.EMPTY;
         needsInputReset = false;
+    }
+
+    private void resetTargetPlayerLookup() {
+        targetPlayerUuid = null;
+        targetNameLookupAttempted = false;
     }
 
     private void ensureActive() {

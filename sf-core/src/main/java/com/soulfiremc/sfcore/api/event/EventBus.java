@@ -107,6 +107,7 @@ public final class EventBus {
             return;
         }
 
+        context.tickScheduler().advanceTick();
         context.resourceLock().advanceTick();
         context.inventoryLimiter().advanceTick();
         context.taskQueue().drain(context);

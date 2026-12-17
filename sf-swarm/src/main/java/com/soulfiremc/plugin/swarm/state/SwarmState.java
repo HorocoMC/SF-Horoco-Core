@@ -1,6 +1,7 @@
 package com.soulfiremc.plugin.swarm.state;
 
 import com.soulfiremc.plugin.swarm.formation.FormationSlotCalculator;
+import com.soulfiremc.plugin.swarm.formation.SwarmCollisionAvoidance;
 import com.soulfiremc.plugin.swarm.formation.SwarmRosterAllocator;
 import com.soulfiremc.plugin.swarm.formation.SwarmTreeCompiler;
 import com.soulfiremc.sfcore.api.context.DisposableAttachment;
@@ -42,6 +43,9 @@ public final class SwarmState implements DisposableAttachment {
     private volatile double targetY;
     private volatile double targetZ;
     private volatile int targetLostTicks;
+    private volatile double collisionAvoidanceX;
+    private volatile double collisionAvoidanceZ;
+    private volatile boolean collisionAvoidanceInitialized;
     private volatile boolean movementActive;
     private volatile long lastPositionPublishNanos;
     private volatile Object dimensionIdentity;
@@ -50,6 +54,8 @@ public final class SwarmState implements DisposableAttachment {
 
     private final FormationSlotCalculator.MutableOffset offsetScratch = new FormationSlotCalculator.MutableOffset();
     private final FormationSlotCalculator.MutablePosition positionScratch = new FormationSlotCalculator.MutablePosition();
+    private final SwarmCollisionAvoidance.MutableOffset collisionAvoidanceScratch =
+        new SwarmCollisionAvoidance.MutableOffset();
 
     public String botName() {
         return botName;
@@ -222,6 +228,62 @@ public final class SwarmState implements DisposableAttachment {
         return positionScratch;
     }
 
+    /** Reusable, Bot-owned lateral collision output; call only from this Bot's serialized tick. */
+    public SwarmCollisionAvoidance.MutableOffset collisionAvoidanceScratch() {
+        return collisionAvoidanceScratch;
+    }
+
+    public boolean hasCollisionAvoidanceSample() {
+        return collisionAvoidanceInitialized;
+    }
+
+    public double collisionAvoidanceX() {
+        return collisionAvoidanceX;
+    }
+
+    public double collisionAvoidanceZ() {
+        return collisionAvoidanceZ;
+    }
+
+    /** Smooths a new offset so close Bot contacts do not produce a one-tick steering snap. */
+    public synchronized void updateCollisionAvoidance(double desiredX, double desiredZ) {
+        if (disposed || !Double.isFinite(desiredX) || !Double.isFinite(desiredZ)) {
+            resetCollisionAvoidance();
+            return;
+        }
+        var nextX = collisionAvoidanceX + (desiredX - collisionAvoidanceX) * 0.35D;
+        var nextZ = collisionAvoidanceZ + (desiredZ - collisionAvoidanceZ) * 0.35D;
+        var magnitude = Math.hypot(nextX, nextZ);
+        if (magnitude > SwarmCollisionAvoidance.MAX_LATERAL_OFFSET) {
+            var scale = SwarmCollisionAvoidance.MAX_LATERAL_OFFSET / magnitude;
+            nextX *= scale;
+            nextZ *= scale;
+        }
+        collisionAvoidanceX = nextX;
+        collisionAvoidanceZ = nextZ;
+        collisionAvoidanceInitialized = true;
+    }
+
+    /** Gradually lets the Bot return to its exact formation slot between scheduled peer scans. */
+    public synchronized void decayCollisionAvoidance() {
+        if (disposed || !collisionAvoidanceInitialized) {
+            return;
+        }
+        collisionAvoidanceX *= 0.82D;
+        collisionAvoidanceZ *= 0.82D;
+        if (Math.abs(collisionAvoidanceX) < 0.005D && Math.abs(collisionAvoidanceZ) < 0.005D) {
+            collisionAvoidanceX = 0.0D;
+            collisionAvoidanceZ = 0.0D;
+        }
+    }
+
+    public synchronized void resetCollisionAvoidance() {
+        collisionAvoidanceX = 0.0D;
+        collisionAvoidanceZ = 0.0D;
+        collisionAvoidanceInitialized = false;
+        collisionAvoidanceScratch.set(0.0D, 0.0D);
+    }
+
     /** Copies an immutable roster assignment into this Bot's fixed-size attachment. */
     public synchronized void applyAssignment(SwarmRosterAllocator.Assignment assignment, long generation) {
         if (disposed) {
@@ -263,6 +325,7 @@ public final class SwarmState implements DisposableAttachment {
         hasAnchor = false;
         hasTarget = false;
         targetLostTicks = 0;
+        resetCollisionAvoidance();
     }
 
     /** Copies one compiled N-tier node into this Bot's O(1) tick cache. */
@@ -311,6 +374,7 @@ public final class SwarmState implements DisposableAttachment {
         hasAnchor = false;
         hasTarget = false;
         targetLostTicks = 0;
+        resetCollisionAvoidance();
     }
 
     /** Removes the roster slot but retains this attachment for status and clean re-assignment. */
@@ -342,6 +406,7 @@ public final class SwarmState implements DisposableAttachment {
         hasAnchor = false;
         hasTarget = false;
         targetLostTicks = 0;
+        resetCollisionAvoidance();
     }
 
     public synchronized void setParentPlayerUuid(UUID parentUuid) {
@@ -374,6 +439,7 @@ public final class SwarmState implements DisposableAttachment {
         }
         swarmChargeTarget = checked;
         charging = true;
+        resetCollisionAvoidance();
     }
 
     /** Clears the charge marker and reports whether this Bot had a swarm-owned combat action. */
@@ -483,6 +549,7 @@ public final class SwarmState implements DisposableAttachment {
         hasTarget = false;
         targetLostTicks = 0;
         movementActive = false;
+        resetCollisionAvoidance();
         dimensionIdentity = null;
         dimensionName = null;
         botName = null;

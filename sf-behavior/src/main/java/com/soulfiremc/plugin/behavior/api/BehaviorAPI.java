@@ -1,6 +1,7 @@
 package com.soulfiremc.plugin.behavior.api;
 
 import com.soulfiremc.plugin.behavior.state.BehaviorState;
+import com.soulfiremc.plugin.behavior.state.EngineeringState;
 import com.soulfiremc.server.bot.BotConnection;
 import com.soulfiremc.sfcore.api.CoreAPI;
 import com.soulfiremc.sfcore.api.context.BotContext;
@@ -51,6 +52,40 @@ public final class BehaviorAPI {
 
     public static void stopBehavior(BotConnection bot) {
         enqueueChange(bot, BehaviorState::stopBehavior);
+    }
+
+    /** Enables or disables smooth camera easing for this Bot. */
+    public static boolean setSmoothCameraEnabled(BotConnection bot, boolean enabled) {
+        return enqueueChange(bot, state -> state.setSmoothCameraEnabled(enabled));
+    }
+
+    /** Enables or disables safe, forward-only gap bridging for this Bot. */
+    public static boolean setBridgeEnabled(BotConnection bot, boolean enabled) {
+        return enqueueChange(bot, state -> state.setBridgeEnabled(enabled));
+    }
+
+    /** Enables or disables bounded two-to-three-block step scaffolding for this Bot. */
+    public static boolean setScaffoldEnabled(BotConnection bot, boolean enabled) {
+        return enqueueChange(bot, state -> state.setScaffoldEnabled(enabled));
+    }
+
+    /** Starts a bounded, one-shot natural-block corridor clear using the default three-block range. */
+    public static boolean startClear(BotConnection bot) {
+        return startClear(bot, EngineeringState.DEFAULT_CLEAR_DISTANCE);
+    }
+
+    /** Starts a bounded, one-shot natural-block corridor clear for this Bot. */
+    public static boolean startClear(BotConnection bot, int distance) {
+        if (distance < 1 || distance > EngineeringState.MAX_CLEAR_DISTANCE) {
+            throw new IllegalArgumentException("clear distance must be between 1 and "
+                + EngineeringState.MAX_CLEAR_DISTANCE);
+        }
+        return enqueueChange(bot, state -> state.startClear(distance));
+    }
+
+    /** Requests cancellation of an active corridor clear. */
+    public static boolean stopClear(BotConnection bot) {
+        return enqueueChange(bot, BehaviorState::stopClear);
     }
 
     /**

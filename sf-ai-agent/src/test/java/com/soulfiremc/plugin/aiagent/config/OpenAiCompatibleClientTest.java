@@ -11,7 +11,9 @@ import java.util.concurrent.Flow;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 final class OpenAiCompatibleClientTest {
     @Test
@@ -71,6 +73,27 @@ final class OpenAiCompatibleClientTest {
 
         assertEquals("{\"reply\":\"Done.\",\"actions\":[]}", reply.content());
         assertEquals("", reply.reasoningContent());
+    }
+
+    @Test
+    void onlyTransientHttpStatusesEnterNetworkBackoff() {
+        assertTrue(OpenAiCompatibleClient.isRetryableStatusCode(408));
+        assertTrue(OpenAiCompatibleClient.isRetryableStatusCode(429));
+        assertTrue(OpenAiCompatibleClient.isRetryableStatusCode(503));
+        assertFalse(OpenAiCompatibleClient.isRetryableStatusCode(400));
+        assertFalse(OpenAiCompatibleClient.isRetryableStatusCode(401));
+    }
+
+    @Test
+    void retryabilitySurvivesCompletionWrappersButNotPermanentProviderFailures() {
+        var transientFailure = new OpenAiCompatibleClient.ProviderFailureException("unavailable", true, null);
+        var permanentFailure = new OpenAiCompatibleClient.ProviderFailureException("unauthorized", false, null);
+
+        assertTrue(OpenAiCompatibleClient.isRetryableProviderFailure(
+            new java.util.concurrent.CompletionException(transientFailure)));
+        assertFalse(OpenAiCompatibleClient.isRetryableProviderFailure(permanentFailure));
+        assertFalse(OpenAiCompatibleClient.isRetryableProviderFailure(
+            new IllegalArgumentException("bad config")));
     }
 
     @Test

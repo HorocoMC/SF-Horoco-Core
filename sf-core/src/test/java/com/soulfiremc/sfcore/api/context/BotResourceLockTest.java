@@ -36,6 +36,21 @@ class BotResourceLockTest {
     }
 
     @Test
+    void oneTickSafetyLeaseBlocksLaterMovementAndExpiresBeforeTheNextTick() {
+        var lock = new BotResourceLock();
+        var resource = BotResourceLock.ResourceType.MOVEMENT;
+
+        assertTrue(lock.tryAcquireForCurrentTick(resource, "bridge-cancel", ActionPriority.BRIDGE_CANCEL_HOLD));
+        assertFalse(lock.tryAcquire(resource, "formation", ActionPriority.SWARM_FORMATION));
+        assertEquals(ActionPriority.BRIDGE_CANCEL_HOLD.value(), lock.priorityOf(resource));
+
+        lock.advanceTick();
+
+        assertFalse(lock.isOwnedBy(resource, "bridge-cancel"));
+        assertTrue(lock.tryAcquire(resource, "formation", ActionPriority.SWARM_FORMATION));
+    }
+
+    @Test
     void sameOwnerRenewalCannotAccidentallyDowngradeItsPriority() {
         var lock = new BotResourceLock();
         var resource = BotResourceLock.ResourceType.ROTATION;
@@ -49,6 +64,7 @@ class BotResourceLockTest {
     @Test
     void sharedPriorityBandsRemainOrderedAtTheRequiredValues() {
         assertEquals(100, ActionPriority.CRITICAL_SURVIVAL.value());
+        assertEquals(90, ActionPriority.BRIDGE_CANCEL_HOLD.value());
         assertEquals(80, ActionPriority.ELYTRA_FLIGHT.value());
         assertEquals(60, ActionPriority.EAT_FOOD.value());
         assertEquals(40, ActionPriority.SHIELD_BLOCK.value());

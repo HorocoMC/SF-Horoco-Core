@@ -30,7 +30,7 @@ public final class OffhandManager {
             return false;
         }
         state.tickOffhandSwapCooldown();
-        if (state.shouldScanOffhandThreats(context.resourceLock().currentTick())) {
+        if (state.shouldScanOffhandThreats(context.tickScheduler())) {
             state.setOffhandEntityThreatDetected(state.autoTotem()
                 && (hasNearbyExplosionThreat(player) || AutoShieldController.hasIncomingFireball(player)));
         } else if (!state.autoTotem()) {

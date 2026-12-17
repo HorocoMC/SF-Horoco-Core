@@ -23,7 +23,6 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionException;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
@@ -76,12 +75,16 @@ final class OpenAiCompatibleClient implements AutoCloseable {
                 response = sendOnce(config, context, messages, false, false);
             }
             if (response.statusCode() < 200 || response.statusCode() >= 300) {
-                throw new IllegalStateException("AI provider returned HTTP status " + response.statusCode());
+                var statusCode = response.statusCode();
+                throw new ProviderFailureException(
+                    "AI provider returned HTTP status " + statusCode,
+                    isRetryableStatusCode(statusCode),
+                    null);
             }
             return extractAssistantMessage(response.body());
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
-            throw new CompletionException(new IOException("AI request was interrupted", interrupted));
+            throw new ProviderFailureException("AI request was interrupted", false, interrupted);
         } finally {
             if (acquired) {
                 IN_FLIGHT_REQUESTS.release();
@@ -117,15 +120,17 @@ final class OpenAiCompatibleClient implements AutoCloseable {
         } catch (InterruptedException interrupted) {
             pendingResponse.cancel(true);
             Thread.currentThread().interrupt();
-            throw new CompletionException(new IOException("AI request was interrupted", interrupted));
+            throw new ProviderFailureException("AI request was interrupted", false, interrupted);
         } catch (TimeoutException timeout) {
             pendingResponse.cancel(true);
-            throw new CompletionException(new IOException(
-                "AI provider response exceeded the fixed " + AgentConfig.FIXED_RESPONSE_TIMEOUT_SECONDS + " second deadline",
-                timeout));
+            throw new ProviderFailureException(
+                "AI provider response exceeded the fixed "
+                    + AgentConfig.FIXED_RESPONSE_TIMEOUT_SECONDS + " second deadline",
+                true,
+                timeout);
         } catch (ExecutionException failure) {
             var cause = failure.getCause() == null ? failure : failure.getCause();
-            throw new CompletionException(new IOException("AI provider request failed", cause));
+            throw new ProviderFailureException("AI provider request failed", isTransientTransportFailure(cause), cause);
         }
     }
 
@@ -259,6 +264,63 @@ final class OpenAiCompatibleClient implements AutoCloseable {
         messages.add(item);
     }
 
+    static boolean isRetryableStatusCode(int statusCode) {
+        return statusCode == 408 || statusCode == 429 || statusCode >= 500 && statusCode < 600;
+    }
+
+    private static boolean isTransientTransportFailure(Throwable failure) {
+        var current = failure;
+        var transportFailure = false;
+        while (current != null) {
+            if (current instanceof ResponseTooLargeException) {
+                return false;
+            }
+            if (current instanceof IOException || current instanceof TimeoutException) {
+                transportFailure = true;
+            }
+            var cause = current.getCause();
+            if (cause == current) {
+                break;
+            }
+            current = cause;
+        }
+        return transportFailure;
+    }
+
+    static boolean isRetryableProviderFailure(Throwable failure) {
+        var current = failure;
+        while (current != null) {
+            if (current instanceof ProviderFailureException providerFailure) {
+                return providerFailure.retryable();
+            }
+            var cause = current.getCause();
+            if (cause == current) {
+                break;
+            }
+            current = cause;
+        }
+        return false;
+    }
+
+    private static final class ResponseTooLargeException extends IOException {
+        private ResponseTooLargeException(String message) {
+            super(message);
+        }
+    }
+
+    static final class ProviderFailureException extends IllegalStateException {
+        private final boolean retryable;
+
+        ProviderFailureException(String message, boolean retryable, Throwable cause) {
+            super(message, cause);
+            this.retryable = retryable;
+        }
+
+        boolean retryable() {
+            return retryable;
+        }
+    }
+
     @Override
     public void close() {
         if (!closed.compareAndSet(false, true)) {
@@ -304,7 +366,7 @@ final class OpenAiCompatibleClient implements AutoCloseable {
             try {
                 for (var buffer : buffers) {
                     if (buffer.remaining() > MAX_RESPONSE_LENGTH - output.size()) {
-                        fail(new IOException("AI provider response exceeded 128 KB"));
+                        fail(new ResponseTooLargeException("AI provider response exceeded 128 KB"));
                         return;
                     }
                     while (buffer.hasRemaining()) {

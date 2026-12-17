@@ -2,6 +2,7 @@ package com.soulfiremc.plugin.swarm.state;
 
 import com.soulfiremc.plugin.swarm.api.SwarmStatusSnapshot;
 import com.soulfiremc.plugin.swarm.api.SwarmTreeSnapshot;
+import com.soulfiremc.plugin.swarm.formation.SwarmCollisionAvoidance;
 import com.soulfiremc.plugin.swarm.formation.SwarmRosterAllocator;
 import com.soulfiremc.plugin.swarm.formation.SwarmTreeCompiler;
 import com.soulfiremc.sfcore.api.CoreAPI;
@@ -387,6 +388,24 @@ public final class SwarmGlobalConfig {
             return leaderPosition;
         }
         return null;
+    }
+
+    /**
+     * Computes one bounded same-world lateral avoidance offset from the shared position snapshots.
+     * Call on the owning Bot tick and reuse the supplied scratch value.
+     */
+    public SwarmCollisionAvoidance.MutableOffset collisionAvoidanceOffset(
+        String normalizedBotName,
+        String worldKey,
+        double x,
+        double y,
+        double z,
+        float yaw,
+        long nowNanos,
+        SwarmCollisionAvoidance.MutableOffset output
+    ) {
+        return SwarmCollisionAvoidance.calculateOffset(
+            normalizedBotName, worldKey, x, y, z, yaw, botPositions.values(), nowNanos, output);
     }
 
     /** Shared, wrap-aware yaw filter used by every Bot tracking the same parent. */

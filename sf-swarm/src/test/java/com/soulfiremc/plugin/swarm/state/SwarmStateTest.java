@@ -67,6 +67,23 @@ class SwarmStateTest {
     }
 
     @Test
+    void collisionAvoidanceOffsetsSmoothAndDecayBackTowardTheCompiledSlot() {
+        var state = new SwarmState();
+        state.collisionAvoidanceScratch().set(0.6D, 0.0D);
+        state.updateCollisionAvoidance(0.6D, 0.0D);
+        assertEquals(0.21D, state.collisionAvoidanceX(), 1.0E-9D);
+        assertEquals(0.0D, state.collisionAvoidanceZ(), 1.0E-9D);
+        assertTrue(state.hasCollisionAvoidanceSample());
+
+        state.decayCollisionAvoidance();
+        assertTrue(state.collisionAvoidanceX() > 0.0D);
+        assertTrue(state.collisionAvoidanceX() < 0.21D);
+        state.clearAssignment(3L);
+        assertFalse(state.hasCollisionAvoidanceSample());
+        assertEquals(0.0D, state.collisionAvoidanceX());
+    }
+
+    @Test
     void disposalIsIdempotentAndRejectsFurtherAssignments() {
         var state = new SwarmState();
         var assignment = SwarmRosterAllocator.allocate(java.util.List.of("A"), 1).get("a");
