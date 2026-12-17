@@ -164,8 +164,9 @@ public final class SmoothCameraHelper {
         var desiredDuration = (int) Math.ceil(maxSpan / maxDegreesPerTick * 2.5D);
         durationTicks = Math.max(MIN_DURATION_TICKS, Math.min(MAX_DURATION_TICKS, desiredDuration));
 
-        // B'(0) / duration equals the carried angular velocity in degrees per Bot tick.
-        // A first-ever path starts at rest; subsequent retargets retain their actual last step.
+        // A first-ever path starts at rest. On retarget, preserve the prior per-tick velocity
+        // at the first discrete sample, not only as a continuous Bezier tangent; a distant
+        // reversed target can otherwise make the first sampled step decelerate sharply.
         var tangentYaw = hasPreviousVelocity ? lastYawVelocity : 0.0F;
         var tangentPitch = hasPreviousVelocity ? lastPitchVelocity : 0.0F;
         var tangentLength = (float) Math.hypot(tangentYaw, tangentPitch);
@@ -174,8 +175,24 @@ public final class SmoothCameraHelper {
             tangentYaw *= scale;
             tangentPitch *= scale;
         }
-        startControlYaw = startYaw + tangentYaw * durationTicks / 3.0F;
-        startControlPitch = startPitch + tangentPitch * durationTicks / 3.0F;
+        if (hasPreviousVelocity) {
+            var firstT = 1.0D / durationTicks;
+            var controlWeight = 3.0D * (1.0D - firstT) * (1.0D - firstT) * firstT;
+            var jitterEnvelope = Math.sin(Math.PI * firstT);
+            var jitterPhase = 0.87D;
+            var firstYawJitter = Math.sin(jitterPhase) * MICRO_JITTER_YAW_DEGREES * jitterEnvelope;
+            var firstPitchJitter = Math.sin(jitterPhase * 0.83D + 0.4D)
+                * MICRO_JITTER_PITCH_DEGREES * jitterEnvelope;
+            var yawWithoutStartControl = cubicBezier(startYaw, 0.0D, targetYaw, targetYaw, firstT);
+            var pitchWithoutStartControl = cubicBezier(startPitch, 0.0D, targetPitch, targetPitch, firstT);
+            startControlYaw = (float) ((startYaw + tangentYaw - firstYawJitter - yawWithoutStartControl)
+                / controlWeight);
+            startControlPitch = (float) ((startPitch + tangentPitch - firstPitchJitter - pitchWithoutStartControl)
+                / controlWeight);
+        } else {
+            startControlYaw = startYaw;
+            startControlPitch = startPitch;
+        }
         elapsedTicks = 0;
         pathActive = true;
     }

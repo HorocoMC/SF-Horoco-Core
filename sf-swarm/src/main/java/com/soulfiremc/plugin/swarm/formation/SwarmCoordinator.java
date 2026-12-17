@@ -130,7 +130,8 @@ public final class SwarmCoordinator {
         var tickScheduler = context.tickScheduler();
         if (!state.hasCollisionAvoidanceSample() || tickScheduler.isStaggeredTick(3)) {
             GLOBAL.collisionAvoidanceOffset(
-                state.normalizedBotName(), worldKey, player.getX(), player.getY(), player.getZ(),
+                state.normalizedBotName(context.getBotName()), worldKey,
+                player.getX(), player.getY(), player.getZ(),
                 player.getYRot(), nowNanos, state.collisionAvoidanceScratch());
             state.updateCollisionAvoidance(
                 state.collisionAvoidanceScratch().x(), state.collisionAvoidanceScratch().z());
