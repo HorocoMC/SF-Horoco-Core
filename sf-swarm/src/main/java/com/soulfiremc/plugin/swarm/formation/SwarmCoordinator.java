@@ -23,7 +23,6 @@ public final class SwarmCoordinator {
     private static final long POSITION_PUBLISH_INTERVAL_NANOS = 100_000_000L;
     private static final double ARRIVAL_DISTANCE_SQUARED = 2.25D;
     private static final double MAX_HORIZONTAL_COORDINATE = 30_000_000.0D;
-    private static final float MAX_ROTATION_DEGREES_PER_TICK = 5.0F;
     private static final SwarmGlobalConfig GLOBAL = SwarmGlobalConfig.getInstance();
 
     private SwarmCoordinator() {
@@ -68,9 +67,19 @@ public final class SwarmCoordinator {
         }
         var nowNanos = System.nanoTime();
         var worldKey = state.worldKey(player.level().dimension());
+        var botKey = state.normalizedBotName(context.getBotName());
+        var publishedYaw = player.getYRot();
+        if (GLOBAL.isCommanderKey(botKey)) {
+            var velocity = player.getDeltaMovement();
+            publishedYaw = GLOBAL.updateCommanderFormationYaw(
+                botKey, player.getYRot(), velocity.x, velocity.z, player.isSprinting(), nowNanos);
+            GLOBAL.observeCommanderFormationPositionNormalized(
+                context.getBotName(), botKey, player.getX(), player.getY(), player.getZ(), publishedYaw,
+                worldKey, player.getUUID(), nowNanos);
+        }
         if (state.shouldPublishPosition(nowNanos, POSITION_PUBLISH_INTERVAL_NANOS)) {
             GLOBAL.observeBotPosition(context.getBotName(), player.getX(), player.getY(), player.getZ(),
-                player.getYRot(), worldKey, player.getUUID(), nowNanos);
+                publishedYaw, worldKey, player.getUUID(), nowNanos);
         }
 
         var tree = GLOBAL.compiledTree();
@@ -79,7 +88,6 @@ public final class SwarmCoordinator {
             return;
         }
         if (state.treeGeneration() != tree.generation()) {
-            var botKey = state.normalizedBotName(context.getBotName());
             var member = tree.membersByNormalizedName().get(botKey);
             if (member == null) {
                 stopSwarmCommand(context, state);
@@ -170,7 +178,7 @@ public final class SwarmCoordinator {
             target.z(),
             distanceSquared > 144.0D,
             behaviorState.rotationScratch(),
-            MAX_ROTATION_DEGREES_PER_TICK,
+            GLOBAL.formationTurnRateDegreesPerTick(),
             ActionPriority.SWARM_FORMATION,
             FORMATION_OWNER_ID);
         if (accepted) {
@@ -238,20 +246,20 @@ public final class SwarmCoordinator {
         }
         var parent = findVisibleParent(state, player, currentTick);
         if (parent != null) {
+            final float smoothedYaw;
             if (state.normalizedParentName().equals(tree.commanderKey())) {
-                GLOBAL.observeCommanderPositionNormalized(
-                    state.parentName(),
-                    state.normalizedParentName(),
-                    parent.getX(),
-                    parent.getY(),
-                    parent.getZ(),
-                    parent.getYRot(),
-                    worldKey,
-                    parent.getUUID(),
-                    nowNanos);
+                var velocity = parent.getDeltaMovement();
+                smoothedYaw = GLOBAL.updateCommanderFormationYaw(
+                    state.normalizedParentName(), parent.getYRot(), velocity.x, velocity.z,
+                    parent.isSprinting(), nowNanos);
+                GLOBAL.observeCommanderFormationPositionNormalized(
+                    state.parentName(), state.normalizedParentName(),
+                    parent.getX(), parent.getY(), parent.getZ(), smoothedYaw,
+                    worldKey, parent.getUUID(), nowNanos);
+            } else {
+                smoothedYaw = GLOBAL.smoothedYawForNormalizedKey(
+                    state.normalizedParentName(), parent.getYRot(), nowNanos);
             }
-            var smoothedYaw = GLOBAL.smoothedYawForNormalizedKey(
-                state.normalizedParentName(), parent.getYRot(), nowNanos);
             state.setAnchor(parent.getX(), parent.getY(), parent.getZ(), smoothedYaw);
             return state.hasAnchor();
         }

@@ -3,6 +3,7 @@ package com.soulfiremc.plugin.swarm.command;
 import com.soulfiremc.plugin.swarm.api.SwarmAPI;
 import com.soulfiremc.plugin.swarm.api.SwarmTreeSnapshot;
 import com.soulfiremc.plugin.swarm.state.FormationShape;
+import com.soulfiremc.plugin.swarm.state.SwarmGlobalConfig;
 import com.soulfiremc.plugin.swarm.state.SwarmTierDefinition;
 import com.soulfiremc.sfcore.api.command.CommandInvocation;
 import com.soulfiremc.sfcore.api.command.CommandSource;
@@ -48,6 +49,8 @@ public final class SwarmCommand implements TypedSubCommand {
             case "attack" -> attack(context, args);
             case "charge" -> charge(context, args);
             case "reform" -> reform(context, args);
+            case "lock" -> lock(context, args);
+            case "unlock" -> unlock(context, args);
             case "stop" -> stop(context, args);
             case "status" -> status(context, args);
             case "shape", "formation" -> setShape(context, args);
@@ -234,6 +237,30 @@ public final class SwarmCommand implements TypedSubCommand {
             : context.getBotName();
     }
 
+    private static void lock(BotContext context, List<String> args) {
+        if (args.size() != 1) {
+            reply(context, "Usage: #swarm lock");
+            return;
+        }
+        if (!SwarmGlobalConfig.getInstance().lockFormationHeading()) {
+            reply(context, "Start the swarm before locking its formation heading.");
+            return;
+        }
+        reply(context, "Formation heading locked. Use #swarm unlock to resume automatic turning.");
+    }
+
+    private static void unlock(BotContext context, List<String> args) {
+        if (args.size() != 1) {
+            reply(context, "Usage: #swarm unlock");
+            return;
+        }
+        if (SwarmGlobalConfig.getInstance().unlockFormationHeading()) {
+            reply(context, "Formation heading unlocked; automatic turn intent is active.");
+        } else {
+            reply(context, "Formation heading is already unlocked.");
+        }
+    }
+
     private static void stop(BotContext context, List<String> args) {
         if (args.size() != 1) {
             reply(context, "Usage: #swarm stop");
@@ -254,9 +281,11 @@ public final class SwarmCommand implements TypedSubCommand {
                 + ", tree generation=" + snapshot.treeGeneration() + ".");
             return;
         }
+        var globalConfig = SwarmGlobalConfig.getInstance();
         var message = new StringBuilder(192)
             .append("Swarm active: commander=").append(snapshot.commanderName())
             .append(", shape=").append(format(snapshot.formationShape()))
+            .append(", turn=").append(turnStatusLabel(globalConfig))
             .append(", Bots=").append(snapshot.members().size()).append(", tiers=");
         for (var index = 0; index < snapshot.tiers().size(); index++) {
             if (index > 0) {
@@ -267,6 +296,21 @@ public final class SwarmCommand implements TypedSubCommand {
                 .append(tier.onlineMemberCount());
         }
         reply(context, message.append('.').toString());
+    }
+
+    private static String turnStatusLabel(SwarmGlobalConfig globalConfig) {
+        return switch (globalConfig.turnStatus()) {
+            case IDLE -> "[待机]";
+            case MANUAL_LOCKED -> "[手动锁向]";
+            case STOPPED_LOCKED -> "[停步锁向]";
+            case RETREAT_LOCKED -> "[后撤锁向]";
+            case INSPECTION_HOLD -> "[视察锁向]";
+            case TURN_CONFIRMING -> "[视察防抖中: " + globalConfig.turnIntentTicks()
+                + "/" + SwarmGlobalConfig.TURN_INTENT_CONFIRMATION_TICKS + "]";
+            case CONFIRMED_TURN -> "[确认转向跟随]";
+            case EMERGENCY_TURN -> "[紧急调头]";
+            case CRUISE_FOLLOW -> "[巡航跟随]";
+        };
     }
 
     private static void setShape(BotContext context, List<String> args) {
@@ -306,6 +350,6 @@ public final class SwarmCommand implements TypedSubCommand {
     private static String usage() {
         return "Usage: #swarm start <commander> [shape] [generals] | launch | tier <n> <title> <count|all|bot,...>"
             + " | assign <bot> <parent|auto> | attack|charge <target> [root] | reform [root]"
-            + " | shape <shape> | status | stop";
+            + " | shape <shape> | lock | unlock | status | stop";
     }
 }

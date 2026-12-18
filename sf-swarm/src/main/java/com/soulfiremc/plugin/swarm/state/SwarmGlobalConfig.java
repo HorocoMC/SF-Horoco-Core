@@ -8,6 +8,7 @@ import com.soulfiremc.plugin.swarm.formation.SwarmTreeCompiler;
 import com.soulfiremc.sfcore.api.CoreAPI;
 import com.soulfiremc.sfcore.api.context.BotContext;
 import com.soulfiremc.sfcore.api.context.BotContextManager;
+import net.minecraft.util.Mth;
 
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -28,6 +29,13 @@ public final class SwarmGlobalConfig {
     private static final long POSITION_STALE_NANOS = 5_000_000_000L;
     private static final long YAW_UPDATE_INTERVAL_NANOS = 50_000_000L;
     private static final float MAX_SHARED_YAW_STEP_DEGREES = 5.0F;
+    private static final double MIN_COMMANDER_MOVEMENT_SPEED_SQUARED = 0.002D;
+    private static final float FORWARD_LOOK_ALIGNMENT_DEGREES = 45.0F;
+    private static final float RETREAT_LOOK_ALIGNMENT_DEGREES = 135.0F;
+    private static final float INSPECTION_TURN_THRESHOLD_DEGREES = 85.0F;
+    private static final float NORMAL_FORMATION_TURN_RATE = 4.5F;
+    private static final float SPRINT_FORMATION_TURN_RATE = 12.0F;
+    public static final int TURN_INTENT_CONFIRMATION_TICKS = 8;
 
     private final Object configurationLock = new Object();
     private final Object compilerLock = new Object();
@@ -36,6 +44,13 @@ public final class SwarmGlobalConfig {
     private final ConcurrentMap<String, PositionSnapshot> botPositions = new ConcurrentHashMap<>();
     private final Map<String, SmoothedYaw> sharedYaws = new HashMap<>();
     private final SwarmTreeCompiler treeCompiler = new SwarmTreeCompiler();
+
+    private float commanderFormationYaw;
+    private boolean hasCommanderFormationYaw;
+    private boolean manuallyLockedHeading;
+    private long lastCommanderFormationTickNanos = Long.MIN_VALUE;
+    private volatile int turnIntentTicks;
+    private volatile TurnStatus turnStatus = TurnStatus.IDLE;
 
     private volatile TreeConfiguration configuration = new TreeConfiguration(
         false, "", FormationShape.SQUARE, 2, List.of(), Map.of(), 0L);
@@ -61,10 +76,10 @@ public final class SwarmGlobalConfig {
 
         synchronized (configurationLock) {
             var current = configuration;
-            var commanderChanged = current.commanderName().isEmpty()
-                || !normalize(current.commanderName()).equals(normalize(checkedCommander));
+            var previousCommanderKey = commanderKey;
+            var nextCommanderKey = normalize(checkedCommander);
             var revision = current.revision() + 1L;
-            commanderKey = normalize(checkedCommander);
+            commanderKey = nextCommanderKey;
             configuration = new TreeConfiguration(
                 true,
                 checkedCommander,
@@ -75,8 +90,11 @@ public final class SwarmGlobalConfig {
                     new SwarmTierDefinition(2, "Soldier", SwarmTierDefinition.UNBOUNDED, List.of())),
                 Map.of(),
                 revision);
-            if (commanderChanged) {
-                commanderPosition = null;
+            commanderPosition = null;
+            synchronized (yawLock) {
+                sharedYaws.remove(previousCommanderKey);
+                sharedYaws.remove(nextCommanderKey);
+                resetCommanderTurnState();
             }
         }
     }
@@ -207,6 +225,10 @@ public final class SwarmGlobalConfig {
                 return;
             }
             configuration = current.withActive(false, current.revision() + 1L);
+            commanderPosition = null;
+            synchronized (yawLock) {
+                resetCommanderTurnState();
+            }
         }
     }
 
@@ -220,6 +242,7 @@ public final class SwarmGlobalConfig {
         }
         synchronized (yawLock) {
             sharedYaws.clear();
+            resetCommanderTurnState();
         }
         botPositions.clear();
         commanderPosition = null;
@@ -299,8 +322,15 @@ public final class SwarmGlobalConfig {
             return;
         }
         var key = normalize(displayName);
-        var smoothedYaw = smoothYaw(key, yaw, nowNanos);
-        botPositions.put(key, new PositionSnapshot(displayName, x, y, z, smoothedYaw, worldKey, playerUuid, nowNanos));
+        final float publishedYaw;
+        if (key.equals(commanderKey)) {
+            synchronized (yawLock) {
+                publishedYaw = hasCommanderFormationYaw ? commanderFormationYaw : normalizeYaw(yaw);
+            }
+        } else {
+            publishedYaw = smoothYaw(key, yaw, nowNanos);
+        }
+        botPositions.put(key, new PositionSnapshot(displayName, x, y, z, publishedYaw, worldKey, playerUuid, nowNanos));
     }
 
     /** Stores a visible un-managed commander location for Bots that cannot see the entity locally. */
@@ -377,17 +407,14 @@ public final class SwarmGlobalConfig {
             return null;
         }
         var key = normalizedAccountName;
-        var botPosition = botPositions.get(key);
-        if (isUsable(botPosition, worldKey, nowNanos)) {
-            return botPosition;
-        }
         var current = configuration;
         var leaderPosition = commanderPosition;
         if (current.active() && key.equals(commanderKey)
             && isUsable(leaderPosition, worldKey, nowNanos)) {
             return leaderPosition;
         }
-        return null;
+        var botPosition = botPositions.get(key);
+        return isUsable(botPosition, worldKey, nowNanos) ? botPosition : null;
     }
 
     /**
@@ -408,12 +435,214 @@ public final class SwarmGlobalConfig {
             normalizedBotName, worldKey, x, y, z, yaw, botPositions.values(), nowNanos, output);
     }
 
-    /** Shared, wrap-aware yaw filter used by every Bot tracking the same parent. */
+    /** Shared, wrap-aware yaw filter used by non-commander parents. */
     public float smoothedYawForNormalizedKey(String normalizedAccountName, float rawYaw, long nowNanos) {
         if (normalizedAccountName == null || normalizedAccountName.isBlank() || !Float.isFinite(rawYaw)) {
             return 0.0F;
         }
         return smoothYaw(normalizedAccountName, rawYaw, nowNanos);
+    }
+
+    /** Returns whether an already normalized account key is the configured commander's key. */
+    public boolean isCommanderKey(String normalizedAccountName) {
+        return normalizedAccountName != null && !normalizedAccountName.isEmpty()
+            && normalizedAccountName.equals(commanderKey);
+    }
+
+    /**
+     * Updates the shared commander's formation heading from look direction, movement vector, and sprint intent.
+     * Calls from different Bot ticks are coalesced to one 20 TPS heading step under the yaw lock.
+     */
+    public float updateCommanderFormationYaw(
+        String normalizedCommanderKey,
+        float commanderYaw,
+        double velocityX,
+        double velocityZ,
+        boolean isSprinting,
+        long nowNanos
+    ) {
+        synchronized (yawLock) {
+            var currentConfiguration = configuration;
+            if (!currentConfiguration.active() || normalizedCommanderKey == null
+                || !normalizedCommanderKey.equals(commanderKey)) {
+                return Float.isFinite(commanderYaw) ? normalizeYaw(commanderYaw) : 0.0F;
+            }
+            if (!Float.isFinite(commanderYaw) || !Double.isFinite(velocityX) || !Double.isFinite(velocityZ)) {
+                turnIntentTicks = 0;
+                turnStatus = TurnStatus.STOPPED_LOCKED;
+                lastCommanderFormationTickNanos = nowNanos;
+                return hasCommanderFormationYaw ? commanderFormationYaw : 0.0F;
+            }
+            var normalizedCommanderYaw = normalizeYaw(commanderYaw);
+            if (!hasCommanderFormationYaw) {
+                commanderFormationYaw = normalizedCommanderYaw;
+                hasCommanderFormationYaw = true;
+            }
+
+            var currentFormationYaw = commanderFormationYaw;
+            var angleDelta = Math.abs(Mth.wrapDegrees(normalizedCommanderYaw - currentFormationYaw));
+            var speedSq = velocityX * velocityX + velocityZ * velocityZ;
+            if (!Double.isFinite(speedSq)) {
+                turnIntentTicks = 0;
+                turnStatus = TurnStatus.STOPPED_LOCKED;
+                lastCommanderFormationTickNanos = nowNanos;
+                return currentFormationYaw;
+            }
+
+            var movingForwardInLookDirection = false;
+            var tacticalRetreat = false;
+            if (speedSq >= MIN_COMMANDER_MOVEMENT_SPEED_SQUARED) {
+                var moveYaw = (float) Math.toDegrees(Math.atan2(velocityZ, velocityX)) - 90.0F;
+                var moveVsLookDelta = Math.abs(Mth.wrapDegrees(moveYaw - normalizedCommanderYaw));
+                movingForwardInLookDirection = moveVsLookDelta < FORWARD_LOOK_ALIGNMENT_DEGREES;
+                tacticalRetreat = moveVsLookDelta > RETREAT_LOOK_ALIGNMENT_DEGREES;
+            }
+
+            if (manuallyLockedHeading) {
+                turnIntentTicks = 0;
+                turnStatus = TurnStatus.MANUAL_LOCKED;
+                lastCommanderFormationTickNanos = nowNanos;
+                return currentFormationYaw;
+            }
+            if (speedSq < MIN_COMMANDER_MOVEMENT_SPEED_SQUARED) {
+                turnIntentTicks = 0;
+                turnStatus = TurnStatus.STOPPED_LOCKED;
+                lastCommanderFormationTickNanos = nowNanos;
+                return currentFormationYaw;
+            }
+            if (tacticalRetreat) {
+                turnIntentTicks = 0;
+                turnStatus = TurnStatus.RETREAT_LOCKED;
+                lastCommanderFormationTickNanos = nowNanos;
+                return currentFormationYaw;
+            }
+
+            var processFormationTick = shouldAdvanceCommanderFormationTick(nowNanos);
+            var continuingEmergencyTurn = turnStatus == TurnStatus.EMERGENCY_TURN && angleDelta > 0.0F;
+            if (movingForwardInLookDirection && isSprinting
+                && (angleDelta > INSPECTION_TURN_THRESHOLD_DEGREES || continuingEmergencyTurn)) {
+                turnIntentTicks = TURN_INTENT_CONFIRMATION_TICKS;
+                turnStatus = TurnStatus.EMERGENCY_TURN;
+                return processFormationTick
+                    ? advanceCommanderFormationYaw(normalizedCommanderYaw, SPRINT_FORMATION_TURN_RATE)
+                    : currentFormationYaw;
+            }
+            if (angleDelta <= INSPECTION_TURN_THRESHOLD_DEGREES) {
+                turnIntentTicks = 0;
+                turnStatus = TurnStatus.CRUISE_FOLLOW;
+                return processFormationTick
+                    ? advanceCommanderFormationYaw(normalizedCommanderYaw, NORMAL_FORMATION_TURN_RATE)
+                    : currentFormationYaw;
+            }
+            if (!movingForwardInLookDirection) {
+                turnIntentTicks = 0;
+                turnStatus = TurnStatus.INSPECTION_HOLD;
+                lastCommanderFormationTickNanos = nowNanos;
+                return currentFormationYaw;
+            }
+
+            if (processFormationTick && turnIntentTicks < TURN_INTENT_CONFIRMATION_TICKS) {
+                turnIntentTicks++;
+            }
+            if (turnIntentTicks < TURN_INTENT_CONFIRMATION_TICKS) {
+                turnStatus = TurnStatus.TURN_CONFIRMING;
+                return currentFormationYaw;
+            }
+            turnStatus = TurnStatus.CONFIRMED_TURN;
+            return processFormationTick
+                ? advanceCommanderFormationYaw(normalizedCommanderYaw, NORMAL_FORMATION_TURN_RATE)
+                : currentFormationYaw;
+        }
+    }
+
+    /** Publishes a position snapshot whose yaw is already filtered by the commander intent engine. */
+    public void observeCommanderFormationPositionNormalized(
+        String accountName,
+        String normalizedAccountName,
+        double x,
+        double y,
+        double z,
+        float formationYaw,
+        String worldKey,
+        UUID playerUuid,
+        long nowNanos
+    ) {
+        if (!validPosition(accountName, x, y, z, formationYaw, worldKey)
+            || normalizedAccountName == null || normalizedAccountName.isBlank()) {
+            return;
+        }
+        synchronized (yawLock) {
+            var current = configuration;
+            if (!current.active() || !normalizedAccountName.equals(commanderKey)) {
+                return;
+            }
+            var previous = commanderPosition;
+            if (previous != null) {
+                var age = nowNanos - previous.updatedAtNanos();
+                if (age >= 0L && age < YAW_UPDATE_INTERVAL_NANOS) {
+                    return;
+                }
+            }
+            var publishedYaw = hasCommanderFormationYaw ? commanderFormationYaw : normalizeYaw(formationYaw);
+            commanderPosition = new PositionSnapshot(
+                accountName.strip(), x, y, z, publishedYaw, worldKey, playerUuid, nowNanos);
+        }
+    }
+
+    /** Locks the formation to its current heading until {@link #unlockFormationHeading()} is called. */
+    public boolean lockFormationHeading() {
+        if (!configuration.active()) {
+            return false;
+        }
+        synchronized (yawLock) {
+            if (!configuration.active()) {
+                return false;
+            }
+            if (!hasCommanderFormationYaw && commanderPosition != null) {
+                commanderFormationYaw = commanderPosition.yaw();
+                hasCommanderFormationYaw = true;
+            }
+            manuallyLockedHeading = true;
+            turnIntentTicks = 0;
+            turnStatus = TurnStatus.MANUAL_LOCKED;
+            lastCommanderFormationTickNanos = Long.MIN_VALUE;
+            return true;
+        }
+    }
+
+    /** Returns true when the manual heading lock was removed. */
+    public boolean unlockFormationHeading() {
+        synchronized (yawLock) {
+            if (!manuallyLockedHeading) {
+                return false;
+            }
+            manuallyLockedHeading = false;
+            turnIntentTicks = 0;
+            turnStatus = TurnStatus.IDLE;
+            lastCommanderFormationTickNanos = Long.MIN_VALUE;
+            return true;
+        }
+    }
+
+    public TurnStatus turnStatus() {
+        return turnStatus;
+    }
+
+    public int turnIntentTicks() {
+        return turnIntentTicks;
+    }
+
+    public float commanderFormationYaw() {
+        synchronized (yawLock) {
+            return hasCommanderFormationYaw ? commanderFormationYaw : 0.0F;
+        }
+    }
+
+    /** Actual follower rotation cap follows sprint-turn intent; normal movement remains deliberately smooth. */
+    public float formationTurnRateDegreesPerTick() {
+        return turnStatus == TurnStatus.EMERGENCY_TURN
+            ? SPRINT_FORMATION_TURN_RATE
+            : NORMAL_FORMATION_TURN_RATE;
     }
 
     /** True only while both compile fingerprints still match their live sources. */
@@ -669,6 +898,40 @@ public final class SwarmGlobalConfig {
         }
     }
 
+    private boolean shouldAdvanceCommanderFormationTick(long nowNanos) {
+        if (lastCommanderFormationTickNanos == Long.MIN_VALUE) {
+            lastCommanderFormationTickNanos = nowNanos;
+            return true;
+        }
+        var elapsedNanos = nowNanos - lastCommanderFormationTickNanos;
+        if (elapsedNanos < 0L || elapsedNanos >= YAW_UPDATE_INTERVAL_NANOS) {
+            lastCommanderFormationTickNanos = nowNanos;
+            return true;
+        }
+        return false;
+    }
+
+    private float advanceCommanderFormationYaw(float commanderYaw, float maxDegreesPerTick) {
+        var delta = Mth.wrapDegrees(commanderYaw - commanderFormationYaw);
+        if (delta > maxDegreesPerTick) {
+            delta = maxDegreesPerTick;
+        } else if (delta < -maxDegreesPerTick) {
+            delta = -maxDegreesPerTick;
+        }
+        commanderFormationYaw = normalizeYaw(commanderFormationYaw + delta);
+        return commanderFormationYaw;
+    }
+
+    /** Must be called while holding {@code yawLock}. */
+    private void resetCommanderTurnState() {
+        commanderFormationYaw = 0.0F;
+        hasCommanderFormationYaw = false;
+        manuallyLockedHeading = false;
+        turnIntentTicks = 0;
+        turnStatus = TurnStatus.IDLE;
+        lastCommanderFormationTickNanos = Long.MIN_VALUE;
+    }
+
     private float smoothYaw(String normalizedAccountName, float requestedYaw, long nowNanos) {
         var normalizedYaw = normalizeYaw(requestedYaw);
         synchronized (yawLock) {
@@ -771,6 +1034,18 @@ public final class SwarmGlobalConfig {
     private static SwarmTreeCompiler.CompiledTree emptyTree() {
         return new SwarmTreeCompiler.CompiledTree(
             "", "", FormationShape.SQUARE, 0L, 0L, -1L, 1.0D, 0.5D, Map.of(), List.of(), List.of(), List.of());
+    }
+
+    public enum TurnStatus {
+        IDLE,
+        MANUAL_LOCKED,
+        STOPPED_LOCKED,
+        RETREAT_LOCKED,
+        INSPECTION_HOLD,
+        TURN_CONFIRMING,
+        CONFIRMED_TURN,
+        EMERGENCY_TURN,
+        CRUISE_FOLLOW
     }
 
     private record SmoothedYaw(float yaw, long updatedAtNanos) {
