@@ -15,7 +15,7 @@ public final class FollowController {
     public static void tick(BotContext context, BehaviorState state, LocalPlayer player) {
         var targetName = state.targetName();
         Player target = BehaviorTargetFinder.find(context, state, player, targetName);
-        if (target == null || target == player) {
+        if (target == null || target == player || target.level() != player.level()) {
             MovementHelper.clearInput(context, state);
             if (state.incrementTargetLostTicks() >= MAX_TARGET_LOST_TICKS) {
                 state.stopBehavior();

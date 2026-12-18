@@ -21,7 +21,8 @@ public final class GuardController {
     public static void tick(BotContext context, BehaviorState state, LocalPlayer player) {
         var targetName = state.targetName();
         Player protectedPlayer = BehaviorTargetFinder.find(context, state, player, targetName);
-        if (protectedPlayer == null || protectedPlayer == player) {
+        if (protectedPlayer == null || protectedPlayer == player
+            || protectedPlayer.level() != player.level()) {
             state.setGuardThreatEntityId(-1);
             MovementHelper.clearInput(context, state);
             if (state.incrementTargetLostTicks() >= MAX_TARGET_LOST_TICKS) {

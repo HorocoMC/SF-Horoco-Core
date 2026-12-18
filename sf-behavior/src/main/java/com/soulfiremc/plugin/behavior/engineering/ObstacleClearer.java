@@ -2,6 +2,7 @@ package com.soulfiremc.plugin.behavior.engineering;
 
 import com.soulfiremc.plugin.behavior.state.BehaviorState;
 import com.soulfiremc.plugin.behavior.state.EngineeringState;
+import com.soulfiremc.plugin.behavior.survival.EquipmentDurability;
 import com.soulfiremc.sfcore.api.context.ActionPriority;
 import com.soulfiremc.sfcore.api.context.BotContext;
 import com.soulfiremc.sfcore.api.context.BotResourceLock;
@@ -130,6 +131,8 @@ public final class ObstacleClearer {
         var originX = floor(player.getX());
         var originY = floor(player.getY());
         var originZ = floor(player.getZ());
+        var worldKey = level.dimension();
+        var nowNanos = System.nanoTime();
         BlockPos.MutableBlockPos position = engineering.positionScratch();
         for (var distance = 1; distance <= engineering.clearDistance(); distance++) {
             var blockX = originX + direction.getStepX() * distance;
@@ -150,6 +153,12 @@ public final class ObstacleClearer {
                 }
                 if (!SafeBlockPolicy.hasSolidCollision(blockState, level, position)) {
                     continue;
+                }
+                if (engineering.isMiningTargetBlacklisted(position, worldKey, nowNanos)) {
+                    finishWithMessage(context, state, player,
+                        "[sf-behavior] Clear stopped: a block at " + blockX + " " + (originY + height) + " "
+                            + blockZ + " was unbreakable and is blacklisted for 60 seconds; route around it.");
+                    return true;
                 }
                 if (!SafeBlockPolicy.isSafeNaturalObstacle(blockState)) {
                     finishWithMessage(context, state, player,
@@ -186,12 +195,16 @@ public final class ObstacleClearer {
         Inventory inventory = player.getInventory();
         var previousSlot = inventory.getSelectedSlot();
         var toolSlot = bestHotbarTool(inventory, blockState, previousSlot);
+        if (toolSlot < 0) {
+            return false;
+        }
         if (toolSlot != previousSlot) {
             inventory.setSelectedSlot(toolSlot);
         }
         BlockPos target = new BlockPos(x, y, z);
         var expectedTicks = estimateMiningTicks(player, level, target, blockState);
         if (expectedTicks < 1) {
+            engineering.blacklistMiningTarget(target, level.dimension(), System.nanoTime());
             restoreHotbarSlot(inventory, toolSlot, previousSlot);
             return false;
         }
@@ -255,7 +268,10 @@ public final class ObstacleClearer {
         }
         if (engineering.miningTicksElapsed()
             > engineering.expectedMiningTicks() + MINING_TICK_GRACE) {
-            finishWithMessage(context, state, player, "[sf-behavior] Clear stopped: mining exceeded its safe time limit.");
+            engineering.blacklistMiningTarget(target, level.dimension(), System.nanoTime());
+            finishWithMessage(context, state, player,
+                "[sf-behavior] Clear stopped: mining exceeded its safe time limit; the coordinate is blacklisted "
+                    + "for 60 seconds so navigation can route around it.");
             return true;
         }
 
@@ -266,7 +282,8 @@ public final class ObstacleClearer {
             InteractionHand.MAIN_HAND,
             player.getItemInHand(InteractionHand.MAIN_HAND).getAttackAnimation(),
             false);
-        if (destroyed || level.getBlockState(target).isAir()) {
+        var targetStillLoaded = level.hasChunkAt(target);
+        if (destroyed || (targetStillLoaded && level.getBlockState(target).isAir())) {
             engineering.markMiningDestroyed();
             restoreTool(engineering, player);
         }
@@ -299,15 +316,21 @@ public final class ObstacleClearer {
     }
 
     private static int bestHotbarTool(Inventory inventory, BlockState blockState, int selectedSlot) {
-        var bestSlot = Math.max(0, Math.min(8, selectedSlot));
-        var bestSpeed = inventory.getItem(bestSlot).getDestroySpeed(blockState);
+        var safeSelectedSlot = Math.max(0, Math.min(8, selectedSlot));
+        var bestSlot = -1;
+        var bestSpeed = Float.NEGATIVE_INFINITY;
         for (var slot = 0; slot < 9; slot++) {
             var candidate = inventory.getItem(slot);
-            if (candidate.isEmpty()) {
+            if (candidate.isEmpty()
+                || !EquipmentDurability.meetsMinimum(
+                    candidate, EquipmentDurability.MIN_TOOL_REMAINING_DURABILITY)) {
                 continue;
             }
             var speed = candidate.getDestroySpeed(blockState);
-            if (Float.isFinite(speed) && speed > bestSpeed) {
+            if (!Float.isFinite(speed)) {
+                continue;
+            }
+            if (speed > bestSpeed || (speed == bestSpeed && slot == safeSelectedSlot)) {
                 bestSpeed = speed;
                 bestSlot = slot;
             }

@@ -108,6 +108,70 @@ public final class FormationSlotCalculator {
         return toWorldPosition(offsetScratch, leaderX, leaderY, leaderZ, leaderYaw, output);
     }
 
+    /** Calculates one evenly spaced attack-ring position around a target. */
+    public static MutablePosition calculateEncirclementPosition(
+        double targetX,
+        double targetY,
+        double targetZ,
+        int slotIndex,
+        int memberCount,
+        double radius,
+        MutablePosition output
+    ) {
+        Objects.requireNonNull(output, "output must not be null");
+        validateRingSlot(targetX, targetY, targetZ, slotIndex, memberCount, radius);
+        var angle = 2.0D * Math.PI * slotIndex / memberCount;
+        return output.set(
+            targetX + Math.cos(angle) * radius,
+            targetY,
+            targetZ + Math.sin(angle) * radius);
+    }
+
+    /**
+     * Maps an attack-ring slot onto the open half of the circle facing the supplied approach
+     * direction. The half-circle endpoints are inset by half a slot to avoid placing Bots on a wall.
+     */
+    public static MutablePosition calculateOpenHemispherePosition(
+        double targetX,
+        double targetY,
+        double targetZ,
+        double towardX,
+        double towardZ,
+        int slotIndex,
+        int memberCount,
+        double radius,
+        MutablePosition output
+    ) {
+        Objects.requireNonNull(output, "output must not be null");
+        validateRingSlot(targetX, targetY, targetZ, slotIndex, memberCount, radius);
+        if (!Double.isFinite(towardX) || !Double.isFinite(towardZ)
+            || towardX * towardX + towardZ * towardZ <= 1.0E-12D) {
+            throw new IllegalArgumentException("approach direction must be finite and non-zero");
+        }
+        var centerAngle = Math.atan2(towardZ, towardX);
+        var slotAngle = centerAngle - Math.PI * 0.5D
+            + ((slotIndex + 0.5D) / memberCount) * Math.PI;
+        return output.set(
+            targetX + Math.cos(slotAngle) * radius,
+            targetY,
+            targetZ + Math.sin(slotAngle) * radius);
+    }
+
+    private static void validateRingSlot(
+        double targetX,
+        double targetY,
+        double targetZ,
+        int slotIndex,
+        int memberCount,
+        double radius
+    ) {
+        if (!Double.isFinite(targetX) || !Double.isFinite(targetY) || !Double.isFinite(targetZ)
+            || memberCount < 1 || slotIndex < 0 || slotIndex >= memberCount
+            || !Double.isFinite(radius) || radius <= 0.0D) {
+            throw new IllegalArgumentException("encirclement slot, target, and radius must be valid");
+        }
+    }
+
     /**
      * Returns a shape-aware lateral capacity. Large groups grow their wing instead of stacking
      * every member into a narrow column; LINE and COLUMN intentionally retain their named geometry.

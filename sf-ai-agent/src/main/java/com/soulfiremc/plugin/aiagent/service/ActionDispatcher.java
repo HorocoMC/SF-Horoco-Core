@@ -35,8 +35,26 @@ public final class ActionDispatcher {
         Executor virtualExecutor,
         BooleanSupplier serviceActive
     ) {
-        var pending = new ArrayList<CompletableFuture<AiAgentActionResult>>(actions.size());
-        for (var action : actions) {
+        var actionList = actions == null ? List.<ValidatedAction>of() : actions;
+        var rejectedList = rejected == null ? List.<AiAgentActionResult>of() : rejected;
+        var finalManeuverIndex = finalManeuverActionIndex(actionList);
+        var pending = new ArrayList<CompletableFuture<AiAgentActionResult>>(actionList.size());
+        for (var index = 0; index < actionList.size(); index++) {
+            var action = actionList.get(index);
+            if (action == null) {
+                pending.add(CompletableFuture.completedFuture(new AiAgentActionResult(
+                    "unknown", "rejected", "Null validated action was not dispatched.")));
+                continue;
+            }
+            if (isManeuverAction(action.type()) && index != finalManeuverIndex) {
+                var finalAction = actionList.get(finalManeuverIndex);
+                pending.add(CompletableFuture.completedFuture(new AiAgentActionResult(
+                    action.type(),
+                    "rejected",
+                    "Superseded by the final maneuver action '" + finalAction.type()
+                        + "' in this AI response; this action was not dispatched.")));
+                continue;
+            }
             if (!serviceActive.getAsBoolean() || context == null || context.isClosed()) {
                 var detail = context == null || context.isClosed()
                     ? "Bot context closed before action dispatch."
@@ -69,13 +87,40 @@ public final class ActionDispatcher {
 
         var combined = CompletableFuture.allOf(pending.toArray(CompletableFuture<?>[]::new));
         return combined.thenApply(ignored -> {
-            var result = new ArrayList<AiAgentActionResult>(rejected.size() + pending.size());
-            result.addAll(rejected);
+            var result = new ArrayList<AiAgentActionResult>(rejectedList.size() + pending.size());
+            result.addAll(rejectedList);
             for (var future : pending) {
                 result.add(future.join());
             }
             return List.copyOf(result);
         });
+    }
+
+    /** Returns the last valid movement-mode action in a single AI response, or -1 when there is none. */
+    static int finalManeuverActionIndex(List<ValidatedAction> actions) {
+        if (actions == null) {
+            return -1;
+        }
+        var selected = -1;
+        for (var index = 0; index < actions.size(); index++) {
+            var action = actions.get(index);
+            if (action != null && isManeuverAction(action.type())) {
+                selected = index;
+            }
+        }
+        return selected;
+    }
+
+    static boolean isManeuverAction(String type) {
+        if (type == null) {
+            return false;
+        }
+        return switch (type) {
+            case "behavior.follow", "behavior.goto", "behavior.attack", "behavior.guard", "behavior.stop",
+                "elytra.fly_to", "elytra.follow", "elytra.stop",
+                "swarm.start", "swarm.launch", "swarm.stop", "swarm.charge", "swarm.reform" -> true;
+            default -> false;
+        };
     }
 
     private static CompletableFuture<AiAgentActionResult> queueBotAction(

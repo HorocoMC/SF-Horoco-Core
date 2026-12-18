@@ -51,7 +51,7 @@ public final class OffhandManager {
             desiredItem = Items.SHIELD;
         }
 
-        if (offhand.is(desiredItem) || state.offhandSwapCooldown() > 0
+        if (hasDesiredItemEquipped(player, desiredItem) || state.offhandSwapCooldown() > 0
             || state.isOffhandSwapPending()
             || player.hasContainerOpen() || !player.inventoryMenu.getCarried().isEmpty()) {
             return false;
@@ -100,8 +100,8 @@ public final class OffhandManager {
             && !state.isEatingNow()
             && !state.isEatingSwapPending()
             && !state.isEatingRestorePending()
-            && !player.getOffhandItem().is(desiredItem)
-            && player.getInventory().getItem(sourceInventoryIndex).is(desiredItem)
+            && !hasDesiredItemEquipped(player, desiredItem)
+            && isDesiredItemStack(player.getInventory().getItem(sourceInventoryIndex), desiredItem)
             && !player.hasContainerOpen()
             && player.inventoryMenu.getCarried().isEmpty()
             && desiredItemStillNeeded(state, player, desiredItem));
@@ -130,6 +130,16 @@ public final class OffhandManager {
         return desiredItem == Items.SHIELD;
     }
 
+    private static boolean hasDesiredItemEquipped(LocalPlayer player, Item desiredItem) {
+        return player != null && isDesiredItemStack(player.getOffhandItem(), desiredItem);
+    }
+
+    private static boolean isDesiredItemStack(net.minecraft.world.item.ItemStack stack, Item desiredItem) {
+        return stack != null && stack.is(desiredItem)
+            && (desiredItem != Items.SHIELD
+                || EquipmentDurability.meetsMinimum(stack, EquipmentDurability.MIN_SHIELD_REMAINING_DURABILITY));
+    }
+
     private static boolean isCrisis(
         BehaviorState state,
         LocalPlayer player,
@@ -145,7 +155,10 @@ public final class OffhandManager {
         if (state.offhandEntityThreatDetected()) {
             return true;
         }
-        return offhand.is(Items.SHIELD) && player.getCooldowns().isOnCooldown(offhand);
+        return offhand.is(Items.SHIELD)
+            && (player.getCooldowns().isOnCooldown(offhand)
+                || !EquipmentDurability.meetsMinimum(
+                    offhand, EquipmentDurability.MIN_SHIELD_REMAINING_DURABILITY));
     }
 
     private static boolean hasNearbyExplosionThreat(LocalPlayer player) {
@@ -170,7 +183,7 @@ public final class OffhandManager {
     private static int findInventoryItem(LocalPlayer player, Item desiredItem) {
         var inventory = player.getInventory();
         for (var index = 0; index < INVENTORY_SIZE; index++) {
-            if (inventory.getItem(index).is(desiredItem)) {
+            if (isDesiredItemStack(inventory.getItem(index), desiredItem)) {
                 return index;
             }
         }

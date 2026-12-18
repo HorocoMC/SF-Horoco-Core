@@ -18,6 +18,7 @@ import com.soulfiremc.plugin.behavior.controller.GuardController;
 import com.soulfiremc.plugin.behavior.controller.MovementHelper;
 import com.soulfiremc.plugin.behavior.engineering.BridgingHelper;
 import com.soulfiremc.plugin.behavior.engineering.ObstacleClearer;
+import com.soulfiremc.plugin.behavior.engineering.PortalTravelManager;
 import com.soulfiremc.plugin.behavior.state.BehaviorState;
 import com.soulfiremc.plugin.behavior.survival.AutoEatController;
 import com.soulfiremc.plugin.behavior.survival.AutoShieldController;
@@ -203,7 +204,12 @@ public final class BehaviorPlugin extends ExternalPlugin {
         }
         AutoShieldController.tick(context, state, player);
 
-        if (shouldRunMovementControllers(bridgeMustHoldAtEdge, context, state, player)) {
+        var portalJourneyActive = state.portalPhase() != BehaviorState.PortalPhase.NONE
+            || state.portalAbortExitTicks() > 0;
+        var portalManagedMovement = state.mode() == BehaviorMode.FOLLOW
+            && (!bridgeMustHoldAtEdge || portalJourneyActive)
+            && PortalTravelManager.tickFollow(context, state, player);
+        if (!portalManagedMovement && shouldRunMovementControllers(bridgeMustHoldAtEdge, context, state, player)) {
             switch (state.mode()) {
                 case IDLE -> {
                     // Survival controllers continue to run while no movement/combat behavior is active.

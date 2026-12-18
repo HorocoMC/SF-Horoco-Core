@@ -1,0 +1,36 @@
+package com.soulfiremc.plugin.behavior.survival;
+
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import org.junit.jupiter.api.Test;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class EquipmentDurabilityTest {
+    @Test
+    void damagedEquipmentMustKeepTheConfiguredSafetyReserve() {
+        var shield = new ItemStack(Items.SHIELD);
+        shield.setDamageValue(shield.getMaxDamage() - EquipmentDurability.MIN_SHIELD_REMAINING_DURABILITY);
+        assertEquals(EquipmentDurability.MIN_SHIELD_REMAINING_DURABILITY,
+            EquipmentDurability.remainingDurability(shield));
+        assertTrue(EquipmentDurability.meetsMinimum(
+            shield, EquipmentDurability.MIN_SHIELD_REMAINING_DURABILITY));
+        assertFalse(EquipmentDurability.meetsMinimum(
+            shield, EquipmentDurability.MIN_SHIELD_REMAINING_DURABILITY + 1));
+
+        var tool = new ItemStack(Items.DIAMOND_PICKAXE);
+        tool.setDamageValue(tool.getMaxDamage() - EquipmentDurability.MIN_TOOL_REMAINING_DURABILITY + 1);
+        assertFalse(EquipmentDurability.meetsMinimum(
+            tool, EquipmentDurability.MIN_TOOL_REMAINING_DURABILITY));
+    }
+
+    @Test
+    void nondamageableStacksCannotFailFromDurability() {
+        var stone = new ItemStack(Items.STONE);
+        assertEquals(0, EquipmentDurability.remainingDurability(stone));
+        assertTrue(EquipmentDurability.meetsMinimum(stone, EquipmentDurability.MIN_TOOL_REMAINING_DURABILITY));
+        assertFalse(EquipmentDurability.meetsMinimum(ItemStack.EMPTY, 1));
+    }
+}

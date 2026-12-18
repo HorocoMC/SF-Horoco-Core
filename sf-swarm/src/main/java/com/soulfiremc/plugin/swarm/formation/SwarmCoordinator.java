@@ -2,6 +2,7 @@ package com.soulfiremc.plugin.swarm.formation;
 
 import com.soulfiremc.plugin.behavior.api.BehaviorAPI;
 import com.soulfiremc.plugin.behavior.controller.MovementHelper;
+import com.soulfiremc.plugin.behavior.engineering.PortalTravelManager;
 import com.soulfiremc.plugin.behavior.state.BehaviorMode;
 import com.soulfiremc.plugin.behavior.state.BehaviorState;
 import com.soulfiremc.plugin.swarm.api.SwarmAPI;
@@ -15,6 +16,7 @@ import com.soulfiremc.sfcore.api.context.BotContext;
 import com.soulfiremc.sfcore.api.math.EntityFinder;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.core.BlockPos;
 import net.minecraft.world.entity.player.Player;
 
 /** O(1) Bot-local tick controller backed by the slow-path compiled N-tier tree. */
@@ -22,6 +24,10 @@ public final class SwarmCoordinator {
     public static final String FORMATION_OWNER_ID = "sf-swarm:formation";
     private static final long POSITION_PUBLISH_INTERVAL_NANOS = 100_000_000L;
     private static final double ARRIVAL_DISTANCE_SQUARED = 2.25D;
+    private static final double ENCIRCLEMENT_RADIUS = 3.15D;
+    private static final int OPEN_ARC_PROBE_COUNT = 16;
+    private static final int MAX_CHARGE_TARGET_LOST_TICKS = 200;
+    private static final double MAX_ENCIRCLEMENT_RADIUS = 6.15D;
     private static final double MAX_HORIZONTAL_COORDINATE = 30_000_000.0D;
     private static final SwarmGlobalConfig GLOBAL = SwarmGlobalConfig.getInstance();
 
@@ -96,20 +102,72 @@ public final class SwarmCoordinator {
             state.applyCompiledMember(member, tree.generation());
         }
         if (state.role() == SwarmRole.NONE) {
+            releasePortalControlToBehavior(context, context.getAttachmentOrNull(BehaviorState.class));
             stopSwarmCommand(context, state);
             releaseFormation(context, state);
             state.clearAnchor();
             state.clearTarget();
             return;
         }
-        if (state.isCharging()) {
+
+        BehaviorState behaviorState;
+        try {
+            behaviorState = BehaviorAPI.getState(context);
+            behaviorState.setPortalMovementManagedBySwarm(true);
+        } catch (IllegalStateException closedDuringTick) {
             releaseFormation(context, state);
+            return;
+        }
+        if (state.isCharging()) {
+            tickChargeFormation(context, state, player);
             state.clearAnchor();
             return;
         }
 
         var parentName = state.parentName();
         var parentKey = state.normalizedParentName();
+        var visibleParent = parentName == null ? null
+            : findVisibleParent(state, player, context.resourceLock().currentTick());
+
+        var parentSnapshot = parentKey == null
+            ? null : GLOBAL.latestPositionForNormalizedKey(parentKey, nowNanos);
+        var portalEntryAllowed = portalEntryAllowed(
+            state, behaviorState, tree, worldKey, nowNanos);
+        var portalJourneyActive = behaviorState.portalPhase() != BehaviorState.PortalPhase.NONE
+            || behaviorState.portalAbortExitTicks() > 0;
+        var portalManagedMovement = parentKey != null || portalJourneyActive
+            ? PortalTravelManager.tick(
+                context,
+                behaviorState,
+                player,
+                visibleParent,
+                parentSnapshot == null ? null : parentSnapshot.worldKey(),
+                parentSnapshot == null ? 0.0D : parentSnapshot.x(),
+                parentSnapshot == null ? 0.0D : parentSnapshot.y(),
+                parentSnapshot == null ? 0.0D : parentSnapshot.z(),
+                parentSnapshot != null,
+                portalEntryAllowed,
+                state.slotIndex())
+            : false;
+        updatePortalTransitCompletion(state, tree, nowNanos);
+        if (behaviorState.portalPhase() == BehaviorState.PortalPhase.APPROACHING
+            && state.role() == SwarmRole.SOLDIER && state.portalTransitSession() == null) {
+            acquirePortalTransitSession(state, behaviorState, worldKey, nowNanos);
+        }
+        discardAbortedPortalSession(state, behaviorState);
+        if (portalManagedMovement) {
+            if (behaviorState.portalPhase() == BehaviorState.PortalPhase.NONE) {
+                state.clearPortalTransitSession();
+            }
+            state.clearAnchor();
+            state.clearTarget();
+            releaseFormation(context, state);
+            return;
+        }
+        if (behaviorState.portalPhase() == BehaviorState.PortalPhase.NONE) {
+            state.clearPortalTransitSession();
+        }
+
         if (parentName == null || parentKey == null
             || !resolveParentAnchor(state, player, worldKey, tree,
                 context.resourceLock().currentTick(), nowNanos)) {
@@ -157,13 +215,6 @@ public final class SwarmCoordinator {
 
         state.setTarget(target.x(), target.y(), target.z());
         var distanceSquared = player.distanceToSqr(target.x(), target.y(), target.z());
-        BehaviorState behaviorState;
-        try {
-            behaviorState = BehaviorAPI.getState(context);
-        } catch (IllegalStateException closedDuringTick) {
-            releaseFormation(context, state);
-            return;
-        }
         if (distanceSquared <= ARRIVAL_DISTANCE_SQUARED) {
             releaseFormation(context, state);
             return;
@@ -190,6 +241,137 @@ public final class SwarmCoordinator {
             MovementHelper.clearInputIfOwned(
                 context, behaviorState, ActionPriority.SWARM_FORMATION, FORMATION_OWNER_ID);
         }
+    }
+
+    /** Acquires the shared source-door session and gates later two-soldier waves on prior arrivals. */
+    private static boolean portalEntryAllowed(
+        SwarmState swarmState,
+        BehaviorState behaviorState,
+        SwarmTreeCompiler.CompiledTree tree,
+        String currentWorldKey,
+        long nowNanos
+    ) {
+        if (swarmState.role() != SwarmRole.SOLDIER
+            || behaviorState.portalPhase() != BehaviorState.PortalPhase.APPROACHING
+            || swarmState.slotIndex() < 0) {
+            return true;
+        }
+        var portal = behaviorState.targetPortalPos();
+        var parentKey = swarmState.normalizedParentName();
+        if (portal == null || parentKey == null) {
+            return true;
+        }
+        var sourceWorldKey = behaviorState.lastKnownDimensionString();
+        if (sourceWorldKey == null) {
+            sourceWorldKey = currentWorldKey;
+        }
+        var session = swarmState.portalTransitSession();
+        if (session == null || session.isCompleted()
+            || !session.matches(parentKey, sourceWorldKey)) {
+            session = PortalTransitQueue.acquire(
+                parentKey, sourceWorldKey, portal.asLong(), Math.max(1, swarmState.squadSize()), nowNanos);
+            swarmState.setPortalTransitSession(session);
+        }
+        if (session == null) {
+            // A malformed roster must not permanently deadlock a Bot at a portal queue.
+            return true;
+        }
+        if (portal.asLong() != session.portalPosition()) {
+            behaviorState.setTargetPortalPosition(BlockPos.of(session.portalPosition()));
+        }
+
+        var waveStart = PortalTransitQueue.firstSoldierIndexInWave(swarmState.slotIndex());
+        if (waveStart == 0) {
+            return true;
+        }
+        var priorMemberCount = 0;
+        var members = tree.members();
+        for (var memberIndex = 0; memberIndex < members.size(); memberIndex++) {
+            var member = members.get(memberIndex);
+            if (!member.normalizedParentName().equals(parentKey) || member.siblingIndex() >= waveStart) {
+                continue;
+            }
+            priorMemberCount++;
+            if (!hasTransitedPortalSession(member, session, nowNanos)) {
+                return false;
+            }
+        }
+        return PortalTransitQueue.mayEnter(
+            swarmState.slotIndex(), priorMemberCount == waveStart);
+    }
+
+    private static void acquirePortalTransitSession(
+        SwarmState swarmState,
+        BehaviorState behaviorState,
+        String currentWorldKey,
+        long nowNanos
+    ) {
+        var portal = behaviorState.targetPortalPos();
+        var parentKey = swarmState.normalizedParentName();
+        if (portal == null || parentKey == null || swarmState.role() != SwarmRole.SOLDIER) {
+            return;
+        }
+        var sourceWorldKey = behaviorState.lastKnownDimensionString();
+        if (sourceWorldKey == null) {
+            sourceWorldKey = currentWorldKey;
+        }
+        var session = PortalTransitQueue.acquire(
+            parentKey, sourceWorldKey, portal.asLong(), Math.max(1, swarmState.squadSize()), nowNanos);
+        swarmState.setPortalTransitSession(session);
+    }
+
+    /** Makes a failed source-world attempt reusable instead of pinning the squad to a stale door. */
+    private static void discardAbortedPortalSession(
+        SwarmState swarmState,
+        BehaviorState behaviorState
+    ) {
+        var session = swarmState.portalTransitSession();
+        var currentDimension = behaviorState.lastKnownDimensionString();
+        if (session != null && behaviorState.portalPhase() == BehaviorState.PortalPhase.NONE
+            && currentDimension != null && currentDimension.equals(session.sourceDimensionKey())) {
+            session.markCompleted();
+            swarmState.clearPortalTransitSession();
+        }
+    }
+
+    private static void updatePortalTransitCompletion(
+        SwarmState swarmState,
+        SwarmTreeCompiler.CompiledTree tree,
+        long nowNanos
+    ) {
+        var session = swarmState.portalTransitSession();
+        var parentKey = swarmState.normalizedParentName();
+        if (session == null || session.isCompleted() || parentKey == null) {
+            return;
+        }
+        var observedMembers = 0;
+        var members = tree.members();
+        for (var memberIndex = 0; memberIndex < members.size(); memberIndex++) {
+            var member = members.get(memberIndex);
+            if (!member.normalizedParentName().equals(parentKey)) {
+                continue;
+            }
+            observedMembers++;
+            if (!hasTransitedPortalSession(member, session, nowNanos)) {
+                return;
+            }
+        }
+        if (observedMembers > 0) {
+            session.markCompleted();
+        }
+    }
+
+    private static boolean hasTransitedPortalSession(
+        SwarmTreeCompiler.CompiledMember member,
+        PortalTransitQueue.Session session,
+        long nowNanos
+    ) {
+        var snapshot = GLOBAL.latestPositionForNormalizedKey(member.normalizedName(), nowNanos);
+        if (snapshot != null && snapshot.updatedAtNanos() >= session.startedAtNanos()
+            && !snapshot.worldKey().equals(session.sourceDimensionKey())) {
+            return true;
+        }
+        return !CoreAPI.botContextManager().isBotNameOnline(member.botName());
     }
 
     /** Releases any formation-owned movement/rotation lease, even if movement was preempted. */
@@ -221,15 +403,208 @@ public final class SwarmCoordinator {
         }
     }
 
+    /** Releases swarm portal ownership during shutdown and lets behavior resume any follow journey. */
+    public static void releasePortalControl(BotContext context) {
+        if (context == null || context.isClosed()) {
+            return;
+        }
+        releasePortalControlToBehavior(context, context.getAttachmentOrNull(BehaviorState.class));
+    }
+
+    /** Hands a live follow journey back to behavior; otherwise cancels a swarm-only portal lease. */
+    private static void releasePortalControlToBehavior(BotContext context, BehaviorState behaviorState) {
+        if (behaviorState == null) {
+            return;
+        }
+        behaviorState.setPortalMovementManagedBySwarm(false);
+        if (behaviorState.mode() == BehaviorMode.FOLLOW
+            || (behaviorState.portalPhase() == BehaviorState.PortalPhase.NONE
+                && behaviorState.portalAbortExitTicks() <= 0)) {
+            return;
+        }
+        MovementHelper.stopMovement(context, behaviorState);
+        behaviorState.resetPortalTravelContext(false);
+        MovementHelper.releasePortalMovement(context);
+    }
+
     private static void stopInactiveState(BotContext context, SwarmState state) {
         if (state == null) {
             return;
+        }
+        if (context != null && !context.isClosed()) {
+            releasePortalControlToBehavior(context, context.getAttachmentOrNull(BehaviorState.class));
         }
         stopSwarmCommand(context, state);
         releaseFormation(context, state);
         state.clearAssignment(Long.MIN_VALUE);
         state.clearAnchor();
         state.clearTarget();
+    }
+
+    /** Keeps swarm-charging Bots on a checked ring; blocked slots are remapped onto a clear approach arc. */
+    private static void tickChargeFormation(BotContext context, SwarmState state, LocalPlayer player) {
+        var targetName = state.swarmChargeTarget();
+        Player target = targetName == null ? null : EntityFinder.findOnlinePlayerOrNull(player, targetName);
+        if (target == null || target == player || target.level() != player.level()
+            || target.isRemoved() || !target.isAlive()) {
+            state.clearTarget();
+            releaseFormation(context, state);
+            if (state.incrementTargetLostTicks() >= MAX_CHARGE_TARGET_LOST_TICKS) {
+                stopSwarmCommand(context, state);
+            }
+            return;
+        }
+        if (!(player.level() instanceof ClientLevel level)) {
+            state.clearTarget();
+            releaseFormation(context, state);
+            return;
+        }
+
+        var memberCount = Math.max(1, state.chargeSlotCount());
+        var slotIndex = Math.max(0, Math.min(memberCount - 1, state.chargeSlotIndex()));
+        var position = state.positionScratch();
+        try {
+            FormationSlotCalculator.calculateEncirclementPosition(
+                target.getX(), target.getY(), target.getZ(), slotIndex, memberCount,
+                ENCIRCLEMENT_RADIUS, position);
+        } catch (IllegalArgumentException invalidTargetPosition) {
+            state.clearTarget();
+            releaseFormation(context, state);
+            return;
+        }
+
+        if (!isStandableFormationSlot(level, state, position.x(), position.y(), position.z())
+            && !findOpenArcFormationSlot(level, state, player, target, slotIndex, memberCount, position)) {
+            state.clearTarget();
+            releaseFormation(context, state);
+            return;
+        }
+
+        state.setTarget(position.x(), position.y(), position.z());
+        var distanceSquared = player.distanceToSqr(position.x(), position.y(), position.z());
+        if (!Double.isFinite(distanceSquared) || distanceSquared <= ARRIVAL_DISTANCE_SQUARED) {
+            releaseFormation(context, state);
+            return;
+        }
+
+        BehaviorState behaviorState;
+        try {
+            behaviorState = BehaviorAPI.getState(context);
+        } catch (IllegalStateException closedDuringTick) {
+            releaseFormation(context, state);
+            return;
+        }
+        var accepted = MovementHelper.moveToward(
+            context,
+            behaviorState,
+            player,
+            position.x(),
+            position.y(),
+            position.z(),
+            distanceSquared > 144.0D,
+            behaviorState.rotationScratch(),
+            GLOBAL.formationTurnRateDegreesPerTick(),
+            ActionPriority.SWARM_FORMATION,
+            FORMATION_OWNER_ID);
+        if (accepted) {
+            state.markMovementActive();
+        } else {
+            state.takeMovementActive();
+            MovementHelper.clearInputIfOwned(
+                context, behaviorState, ActionPriority.SWARM_FORMATION, FORMATION_OWNER_ID);
+        }
+    }
+
+    private static boolean findOpenArcFormationSlot(
+        ClientLevel level,
+        SwarmState state,
+        LocalPlayer player,
+        Player target,
+        int slotIndex,
+        int memberCount,
+        FormationSlotCalculator.MutablePosition output
+    ) {
+        var towardX = player.getX() - target.getX();
+        var towardZ = player.getZ() - target.getZ();
+        if (towardX * towardX + towardZ * towardZ <= 1.0E-12D) {
+            var targetYaw = Math.toRadians(target.getYRot());
+            towardX = -Math.sin(targetYaw);
+            towardZ = Math.cos(targetYaw);
+        }
+        if (!Double.isFinite(towardX) || !Double.isFinite(towardZ)) {
+            return false;
+        }
+
+        var probeCount = Math.min(OPEN_ARC_PROBE_COUNT, Math.max(8, memberCount));
+        var preferredProbe = Math.min(probeCount - 1,
+            (int) (((slotIndex + 0.5D) * probeCount) / memberCount));
+        for (var radiusStep = 0; radiusStep <= 3; radiusStep++) {
+            var radius = ENCIRCLEMENT_RADIUS + radiusStep;
+            if (radius > MAX_ENCIRCLEMENT_RADIUS) {
+                break;
+            }
+            for (var probe = 0; probe < probeCount; probe++) {
+                final int candidateIndex;
+                if (probe == 0) {
+                    candidateIndex = preferredProbe;
+                } else {
+                    var distance = (probe + 1) / 2;
+                    var signedOffset = (probe & 1) == 1 ? -distance : distance;
+                    candidateIndex = Math.floorMod(preferredProbe + signedOffset, probeCount);
+                }
+                FormationSlotCalculator.calculateOpenHemispherePosition(
+                    target.getX(), target.getY(), target.getZ(), towardX, towardZ,
+                    candidateIndex, probeCount, radius, output);
+                if (isStandableFormationSlot(level, state, output.x(), output.y(), output.z())) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /** Checks chunk availability before reading feet, head, or support terrain for a ring slot. */
+    private static boolean isStandableFormationSlot(
+        ClientLevel level,
+        SwarmState state,
+        double x,
+        double y,
+        double z
+    ) {
+        if (!Double.isFinite(x) || !Double.isFinite(y) || !Double.isFinite(z)
+            || Math.abs(x) > MAX_HORIZONTAL_COORDINATE || Math.abs(z) > MAX_HORIZONTAL_COORDINATE
+            || y < -2_048.0D || y > 30_000.0D) {
+            return false;
+        }
+        var blockX = (int) Math.floor(x);
+        var blockY = (int) Math.floor(y);
+        var blockZ = (int) Math.floor(z);
+        BlockPos.MutableBlockPos probe = state.terrainProbeScratch();
+
+        probe.set(blockX, blockY, blockZ);
+        if (!level.hasChunkAt(probe)) {
+            return false;
+        }
+        var feet = level.getBlockState(probe);
+        if (!feet.getFluidState().isEmpty() || !feet.getCollisionShape(level, probe).isEmpty()) {
+            return false;
+        }
+
+        probe.set(blockX, blockY + 1, blockZ);
+        if (!level.hasChunkAt(probe)) {
+            return false;
+        }
+        var head = level.getBlockState(probe);
+        if (!head.getFluidState().isEmpty() || !head.getCollisionShape(level, probe).isEmpty()) {
+            return false;
+        }
+
+        probe.set(blockX, blockY - 1, blockZ);
+        if (!level.hasChunkAt(probe)) {
+            return false;
+        }
+        var support = level.getBlockState(probe);
+        return support.getFluidState().isEmpty() && !support.getCollisionShape(level, probe).isEmpty();
     }
 
     private static boolean resolveParentAnchor(

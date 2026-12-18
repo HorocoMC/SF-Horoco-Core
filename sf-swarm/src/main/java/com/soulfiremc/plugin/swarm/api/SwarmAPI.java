@@ -101,10 +101,15 @@ public final class SwarmAPI {
         if (selected.isEmpty()) {
             throw new IllegalArgumentException("No online Bots are assigned below " + checkedRoot + ".");
         }
+        var memberCount = selected.size();
         Consumer<BotContext> action = context -> {
+            var slotIndex = selected.indexOf(normalize(context.getBotName()));
+            if (slotIndex < 0) {
+                return;
+            }
             var state = getState(context);
             SwarmCoordinator.releaseFormation(context, state);
-            state.startSwarmCharge(checkedTarget);
+            state.startSwarmCharge(checkedTarget, slotIndex, memberCount);
             BehaviorAPI.getState(context).startAttack(checkedTarget);
         };
         return enqueueSelected(selected, action);

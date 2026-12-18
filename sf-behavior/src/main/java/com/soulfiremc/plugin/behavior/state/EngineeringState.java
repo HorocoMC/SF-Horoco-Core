@@ -2,12 +2,16 @@ package com.soulfiremc.plugin.behavior.state;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.world.level.Level;
 
 /** Per-Bot settings and reusable scratch storage for explicitly enabled engineering actions. */
 public final class EngineeringState {
     public static final int DEFAULT_CLEAR_DISTANCE = 3;
     public static final int MAX_CLEAR_DISTANCE = 4;
     public static final int MAX_SCAFFOLD_STEPS = 3;
+    public static final long MINING_BLACKLIST_DURATION_NANOS = 60_000_000_000L;
+    private static final int MINING_BLACKLIST_CAPACITY = 64;
 
     private volatile boolean bridgeEnabled;
     private volatile boolean scaffoldEnabled;
@@ -41,6 +45,13 @@ public final class EngineeringState {
     private volatile Direction miningFace = Direction.NORTH;
     private volatile int previousHotbarSlot = -1;
     private volatile int toolHotbarSlot = -1;
+
+    private final long[] miningBlacklistPositions = new long[MINING_BLACKLIST_CAPACITY];
+    private final long[] miningBlacklistExpiresAtNanos = new long[MINING_BLACKLIST_CAPACITY];
+    private final ResourceKey<?>[] miningBlacklistWorldKeys = new ResourceKey<?>[MINING_BLACKLIST_CAPACITY];
+    private final boolean[] miningBlacklistOccupied = new boolean[MINING_BLACKLIST_CAPACITY];
+    private int miningBlacklistCursor;
+    private int miningBlacklistCount;
 
     private final BlockPos.MutableBlockPos positionScratch = new BlockPos.MutableBlockPos();
     private final BlockPos.MutableBlockPos supportScratch = new BlockPos.MutableBlockPos();
@@ -364,6 +375,109 @@ public final class EngineeringState {
         toolHotbarSlot = -1;
     }
 
+    /** Returns whether a coordinate is temporarily excluded from mining and direct movement. */
+    public synchronized boolean isMiningTargetBlacklisted(
+        BlockPos position,
+        ResourceKey<Level> worldKey,
+        long nowNanos
+    ) {
+        if (position == null || worldKey == null || miningBlacklistCount == 0) {
+            return false;
+        }
+        var packedPosition = position.asLong();
+        for (var index = 0; index < MINING_BLACKLIST_CAPACITY; index++) {
+            if (!miningBlacklistOccupied[index]) {
+                continue;
+            }
+            if (isBlacklistExpired(nowNanos, miningBlacklistExpiresAtNanos[index])) {
+                clearMiningBlacklistEntry(index);
+                continue;
+            }
+            if (miningBlacklistPositions[index] == packedPosition
+                && worldKey.equals(miningBlacklistWorldKeys[index])) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Blacklists an unbreakable coordinate for sixty seconds in one dimension. The bounded ring
+     * evicts the oldest slot only when all entries are still live, avoiding tick-time collections.
+     */
+    public synchronized void blacklistMiningTarget(
+        BlockPos position,
+        ResourceKey<Level> worldKey,
+        long nowNanos
+    ) {
+        if (position == null || worldKey == null) {
+            return;
+        }
+        var packedPosition = position.asLong();
+        var reusableIndex = -1;
+        var matchingIndex = -1;
+        for (var index = 0; index < MINING_BLACKLIST_CAPACITY; index++) {
+            if (!miningBlacklistOccupied[index]) {
+                if (reusableIndex < 0) {
+                    reusableIndex = index;
+                }
+                continue;
+            }
+            if (isBlacklistExpired(nowNanos, miningBlacklistExpiresAtNanos[index])) {
+                clearMiningBlacklistEntry(index);
+                if (reusableIndex < 0) {
+                    reusableIndex = index;
+                }
+                continue;
+            }
+            if (miningBlacklistPositions[index] == packedPosition
+                && worldKey.equals(miningBlacklistWorldKeys[index])) {
+                matchingIndex = index;
+                break;
+            }
+        }
+
+        var index = matchingIndex >= 0 ? matchingIndex : reusableIndex;
+        if (index < 0) {
+            index = miningBlacklistCursor;
+            miningBlacklistCursor = (miningBlacklistCursor + 1) % MINING_BLACKLIST_CAPACITY;
+        }
+        var wasOccupied = miningBlacklistOccupied[index];
+        miningBlacklistPositions[index] = packedPosition;
+        miningBlacklistExpiresAtNanos[index] = saturatingAdd(nowNanos, MINING_BLACKLIST_DURATION_NANOS);
+        miningBlacklistWorldKeys[index] = worldKey;
+        miningBlacklistOccupied[index] = true;
+        if (!wasOccupied) {
+            miningBlacklistCount++;
+        }
+    }
+
+    private static boolean isBlacklistExpired(long nowNanos, long expiresAtNanos) {
+        return nowNanos - expiresAtNanos >= 0L;
+    }
+
+    private static long saturatingAdd(long value, long increment) {
+        return value > Long.MAX_VALUE - increment ? Long.MAX_VALUE : value + increment;
+    }
+
+    private void clearMiningBlacklistEntry(int index) {
+        if (miningBlacklistOccupied[index]) {
+            miningBlacklistCount--;
+        }
+        miningBlacklistPositions[index] = 0L;
+        miningBlacklistExpiresAtNanos[index] = 0L;
+        miningBlacklistWorldKeys[index] = null;
+        miningBlacklistOccupied[index] = false;
+    }
+
+    private void clearMiningBlacklist() {
+        for (var index = 0; index < MINING_BLACKLIST_CAPACITY; index++) {
+            clearMiningBlacklistEntry(index);
+        }
+        miningBlacklistCursor = 0;
+        miningBlacklistCount = 0;
+    }
+
     /** Reusable position scratch values; only access on this Bot's serialized tick thread. */
     public BlockPos.MutableBlockPos positionScratch() {
         return positionScratch;
@@ -389,6 +503,7 @@ public final class EngineeringState {
         clearBridgePlacement();
         resetScaffoldProgress();
         clearMiningTarget();
+        clearMiningBlacklist();
         positionScratch.set(0, 0, 0);
         supportScratch.set(0, 0, 0);
         probeScratch.set(0, 0, 0);

@@ -5,6 +5,8 @@ import com.soulfiremc.sfcore.api.context.DisposableAttachment;
 import com.soulfiremc.sfcore.api.context.TickScheduler;
 import com.soulfiremc.sfcore.api.math.RotationAngles;
 import net.minecraft.core.BlockPos;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.world.level.Level;
 
 import java.util.Objects;
 import java.util.UUID;
@@ -20,7 +22,35 @@ public final class BehaviorState implements DisposableAttachment {
     public static final int MIN_HEALTH_HYSTERESIS = 4;
     public static final int SURVIVAL_SCAN_INTERVAL_TICKS = 2;
 
+    /** Per-Bot states for a safe leader-follow portal transit. */
+    public enum PortalPhase {
+        NONE,
+        APPROACHING,
+        STANDING_IN_PORTAL,
+        STEPPING_OUT,
+        RECOVERING
+    }
+
     private volatile BehaviorMode mode = BehaviorMode.IDLE;
+    private volatile boolean portalTravelEnabled = true;
+    private volatile boolean portalMovementManagedBySwarm;
+    private volatile PortalPhase portalPhase = PortalPhase.NONE;
+    private volatile BlockPos targetPortalPos;
+    private volatile int portalTicks;
+    private volatile ResourceKey<Level> lastKnownDimension;
+    private volatile String lastKnownDimensionString;
+    private volatile long lastPortalCounterTick = Long.MIN_VALUE;
+    private volatile long lastPortalSearchTick = Long.MIN_VALUE;
+    private volatile long lastPortalFullSearchTick = Long.MIN_VALUE;
+    private volatile long nextPortalSearchTick = Long.MIN_VALUE;
+    private volatile int portalAbortExitTicks;
+    private volatile long lastPortalAbortTick = Long.MIN_VALUE;
+    private volatile boolean hasLastKnownLeaderPosition;
+    private volatile double lastKnownLeaderX;
+    private volatile double lastKnownLeaderY;
+    private volatile double lastKnownLeaderZ;
+    private volatile ResourceKey<Level> lastKnownLeaderDimension;
+    private volatile long lastKnownLeaderTick = Long.MIN_VALUE;
     private volatile String targetName;
     private volatile double followStopDistance = 2.5D;
     private volatile double guardRadius = 6.0D;
@@ -85,6 +115,8 @@ public final class BehaviorState implements DisposableAttachment {
 
     private final RotationAngles.Mutable rotationScratch = new RotationAngles.Mutable();
     private final BlockPos.MutableBlockPos blockPositionScratch = new BlockPos.MutableBlockPos();
+    private final BlockPos.MutableBlockPos portalSearchScratch = new BlockPos.MutableBlockPos();
+    private final BlockPos.MutableBlockPos portalProbeScratch = new BlockPos.MutableBlockPos();
     private final SmoothCameraHelper smoothCameraHelper = new SmoothCameraHelper();
     private final EngineeringState engineeringState = new EngineeringState();
 
@@ -122,6 +154,303 @@ public final class BehaviorState implements DisposableAttachment {
 
     public UUID targetPlayerUuid() {
         return targetPlayerUuid;
+    }
+
+    public boolean portalTravelEnabled() {
+        return portalTravelEnabled;
+    }
+
+    public boolean portalMovementManagedBySwarm() {
+        return portalMovementManagedBySwarm;
+    }
+
+    public synchronized void setPortalMovementManagedBySwarm(boolean managed) {
+        if (!disposed) {
+            portalMovementManagedBySwarm = managed;
+        }
+    }
+
+    public PortalPhase portalPhase() {
+        return portalPhase;
+    }
+
+    public BlockPos targetPortalPos() {
+        return targetPortalPos;
+    }
+
+    public int portalTicks() {
+        return portalTicks;
+    }
+
+    public ResourceKey<Level> lastKnownDimension() {
+        return lastKnownDimension;
+    }
+
+    /** Cached namespaced dimension identity used by swarm snapshots without per-tick formatting. */
+    public String lastKnownDimensionString() {
+        return lastKnownDimensionString;
+    }
+
+    public boolean hasLastKnownLeaderPosition() {
+        return hasLastKnownLeaderPosition;
+    }
+
+    public double lastKnownLeaderX() {
+        return lastKnownLeaderX;
+    }
+
+    public double lastKnownLeaderY() {
+        return lastKnownLeaderY;
+    }
+
+    public double lastKnownLeaderZ() {
+        return lastKnownLeaderZ;
+    }
+
+    public ResourceKey<Level> lastKnownLeaderDimension() {
+        return lastKnownLeaderDimension;
+    }
+
+    public long lastKnownLeaderTick() {
+        return lastKnownLeaderTick;
+    }
+
+    public int portalAbortExitTicks() {
+        return portalAbortExitTicks;
+    }
+
+    /** Enables or disables automatic cross-dimensional portal following for this Bot. */
+    public synchronized void setPortalTravelEnabled(boolean enabled) {
+        if (!disposed && portalTravelEnabled != enabled) {
+            portalTravelEnabled = enabled;
+            needsInputReset = true;
+        }
+    }
+
+    /** Initializes the Bot's current dimension without treating an ordinary join as a portal transit. */
+    public synchronized void initializePortalDimension(ResourceKey<Level> dimension) {
+        if (!disposed && lastKnownDimension == null && dimension != null) {
+            lastKnownDimension = dimension;
+            lastKnownDimensionString = dimension.toString();
+        }
+    }
+
+    /** Records the current dimension after a completed transit or an unrelated external dimension change. */
+    public synchronized void updateLastKnownDimension(ResourceKey<Level> dimension) {
+        if (!disposed && dimension != null
+            && (lastKnownDimension == null || !lastKnownDimension.equals(dimension))) {
+            lastKnownDimension = dimension;
+            lastKnownDimensionString = dimension.toString();
+        }
+    }
+
+    /** Stores the leader's last visible/synchronized position without allocating a position wrapper. */
+    public synchronized void recordLastKnownLeaderPosition(
+        double x,
+        double y,
+        double z,
+        ResourceKey<Level> dimension,
+        long tick
+    ) {
+        if (disposed || dimension == null || !Double.isFinite(x) || !Double.isFinite(y) || !Double.isFinite(z)) {
+            return;
+        }
+        lastKnownLeaderX = x;
+        lastKnownLeaderY = y;
+        lastKnownLeaderZ = z;
+        lastKnownLeaderDimension = dimension;
+        lastKnownLeaderTick = tick;
+        hasLastKnownLeaderPosition = true;
+    }
+
+    /** Starts a portal approach and takes an immutable snapshot of the selected block coordinate. */
+    public synchronized boolean beginPortalApproach(
+        BlockPos portalPosition,
+        ResourceKey<Level> dimension,
+        long tick
+    ) {
+        if (disposed || portalPosition == null || dimension == null || portalPhase != PortalPhase.NONE) {
+            return false;
+        }
+        targetPortalPos = new BlockPos(portalPosition.getX(), portalPosition.getY(), portalPosition.getZ());
+        if (lastKnownDimension == null) {
+            lastKnownDimension = dimension;
+            lastKnownDimensionString = dimension.toString();
+        }
+        portalPhase = PortalPhase.APPROACHING;
+        portalTicks = 0;
+        lastPortalCounterTick = tick;
+        portalAbortExitTicks = 0;
+        lastPortalAbortTick = Long.MIN_VALUE;
+        return true;
+    }
+
+    /** Reconciles a swarm Bot to the session's canonical source portal coordinate. */
+    public synchronized void setTargetPortalPosition(BlockPos portalPosition) {
+        if (!disposed && portalPhase == PortalPhase.APPROACHING && portalPosition != null
+            && (targetPortalPos == null || !targetPortalPos.equals(portalPosition))) {
+            targetPortalPos = new BlockPos(
+                portalPosition.getX(), portalPosition.getY(), portalPosition.getZ());
+        }
+    }
+
+    /** Changes phase and resets its bounded per-phase timer exactly once for the supplied Bot tick. */
+    public synchronized void setPortalPhase(PortalPhase phase, long tick) {
+        if (disposed || phase == null || portalPhase == phase) {
+            return;
+        }
+        portalPhase = phase;
+        portalTicks = 0;
+        lastPortalCounterTick = tick;
+        if (phase == PortalPhase.STEPPING_OUT) {
+            // A real dimension change wins a timeout/disable exit race and must never walk back
+            // toward the destination portal.
+            portalAbortExitTicks = 0;
+            lastPortalAbortTick = Long.MIN_VALUE;
+        }
+        if (phase == PortalPhase.NONE) {
+            targetPortalPos = null;
+        }
+    }
+
+    /** Advances the active phase timer at most once even if behavior and swarm listeners both call it. */
+    public synchronized int advancePortalTicks(long tick) {
+        if (disposed || lastPortalCounterTick == tick) {
+            return portalTicks;
+        }
+        lastPortalCounterTick = tick;
+        if (portalTicks < Integer.MAX_VALUE) {
+            portalTicks++;
+        }
+        return portalTicks;
+    }
+
+    /** Throttles expensive portal searches while allowing a same-tick upgrade to a known dimension mismatch. */
+    public synchronized boolean shouldSearchForPortal(
+        long tick,
+        int intervalTicks,
+        boolean allowSameTickUpgrade,
+        boolean fullSearch
+    ) {
+        if (disposed || intervalTicks < 1) {
+            return false;
+        }
+        if (lastPortalSearchTick == tick) {
+            if (!allowSameTickUpgrade || (fullSearch && lastPortalFullSearchTick == tick)) {
+                return false;
+            }
+            if (fullSearch) {
+                lastPortalFullSearchTick = tick;
+            }
+            return true;
+        }
+        if (tick < nextPortalSearchTick) {
+            return false;
+        }
+        lastPortalSearchTick = tick;
+        if (fullSearch) {
+            lastPortalFullSearchTick = tick;
+        }
+        nextPortalSearchTick = tick > Long.MAX_VALUE - intervalTicks ? Long.MAX_VALUE : tick + intervalTicks;
+        return true;
+    }
+
+    /** Cancels a failed door attempt but keeps a short reverse-walk request to leave its portal blocks. */
+    public synchronized void beginPortalTimeoutExit(ResourceKey<Level> dimension, long tick, int exitTicks,
+                                                    int searchCooldownTicks) {
+        if (disposed) {
+            return;
+        }
+        portalPhase = PortalPhase.NONE;
+        targetPortalPos = null;
+        portalTicks = 0;
+        lastPortalCounterTick = tick;
+        if (dimension != null) {
+            updateLastKnownDimension(dimension);
+        }
+        portalAbortExitTicks = Math.max(0, exitTicks);
+        lastPortalAbortTick = Long.MIN_VALUE;
+        nextPortalSearchTick = tick > Long.MAX_VALUE - Math.max(1, searchCooldownTicks)
+            ? Long.MAX_VALUE : tick + Math.max(1, searchCooldownTicks);
+    }
+
+    /** Decrements the timeout-exit request once per Bot tick. */
+    public synchronized int advancePortalAbortExitTicks(long tick) {
+        if (disposed || portalAbortExitTicks <= 0 || lastPortalAbortTick == tick) {
+            return portalAbortExitTicks;
+        }
+        lastPortalAbortTick = tick;
+        portalAbortExitTicks--;
+        return portalAbortExitTicks;
+    }
+
+    /** Clears one journey while preserving the operator's portal feature switch. */
+    public synchronized void finishPortalJourney(ResourceKey<Level> dimension) {
+        if (disposed) {
+            return;
+        }
+        portalPhase = PortalPhase.NONE;
+        targetPortalPos = null;
+        portalTicks = 0;
+        portalAbortExitTicks = 0;
+        lastPortalCounterTick = Long.MIN_VALUE;
+        lastPortalAbortTick = Long.MIN_VALUE;
+        lastPortalSearchTick = Long.MIN_VALUE;
+        lastPortalFullSearchTick = Long.MIN_VALUE;
+        nextPortalSearchTick = Long.MIN_VALUE;
+        if (dimension != null) {
+            updateLastKnownDimension(dimension);
+        }
+    }
+
+    /** Completes an aborted queue/portal exit while preserving its retry cooldown. */
+    public synchronized void completePortalTimeoutExit(ResourceKey<Level> dimension) {
+        if (disposed) {
+            return;
+        }
+        portalPhase = PortalPhase.NONE;
+        targetPortalPos = null;
+        portalTicks = 0;
+        portalAbortExitTicks = 0;
+        lastPortalCounterTick = Long.MIN_VALUE;
+        lastPortalAbortTick = Long.MIN_VALUE;
+        if (dimension != null) {
+            updateLastKnownDimension(dimension);
+        }
+    }
+
+    /** Resets portal context when a different behavior target or navigation mode is selected. */
+    public synchronized void resetPortalTravelContext(boolean clearLeaderPosition) {
+        if (disposed) {
+            return;
+        }
+        portalPhase = PortalPhase.NONE;
+        targetPortalPos = null;
+        portalTicks = 0;
+        portalAbortExitTicks = 0;
+        lastPortalCounterTick = Long.MIN_VALUE;
+        lastPortalAbortTick = Long.MIN_VALUE;
+        lastPortalSearchTick = Long.MIN_VALUE;
+        lastPortalFullSearchTick = Long.MIN_VALUE;
+        nextPortalSearchTick = Long.MIN_VALUE;
+        if (clearLeaderPosition) {
+            hasLastKnownLeaderPosition = false;
+            lastKnownLeaderDimension = null;
+            lastKnownLeaderTick = Long.MIN_VALUE;
+            lastKnownLeaderX = 0.0D;
+            lastKnownLeaderY = 0.0D;
+            lastKnownLeaderZ = 0.0D;
+        }
+    }
+
+    /** Reusable portal search output; call only from this Bot's serialized tick. */
+    public BlockPos.MutableBlockPos portalSearchScratch() {
+        return portalSearchScratch;
+    }
+
+    /** Reusable portal collision probe; call only from this Bot's serialized tick. */
+    public BlockPos.MutableBlockPos portalProbeScratch() {
+        return portalProbeScratch;
     }
 
     /** Records one full player-name scan and allows later rescans only on the Bot's stagger phase. */
@@ -440,6 +769,7 @@ public final class BehaviorState implements DisposableAttachment {
         targetName = requireName(playerName);
         resetTargetVelocityPrediction();
         resetTargetPlayerLookup();
+        resetPortalTravelContext(true);
         followStopDistance = stopDistance;
         targetLostTicks = 0;
         guardThreatEntityId = -1;
@@ -455,6 +785,7 @@ public final class BehaviorState implements DisposableAttachment {
         targetName = null;
         resetTargetVelocityPrediction();
         resetTargetPlayerLookup();
+        resetPortalTravelContext(true);
         gotoX = x;
         gotoY = y;
         gotoZ = z;
@@ -472,6 +803,7 @@ public final class BehaviorState implements DisposableAttachment {
         targetName = requireName(playerName);
         resetTargetVelocityPrediction();
         resetTargetPlayerLookup();
+        resetPortalTravelContext(true);
         targetLostTicks = 0;
         guardThreatEntityId = -1;
         guardThreatScanInitialized = false;
@@ -486,6 +818,7 @@ public final class BehaviorState implements DisposableAttachment {
         targetName = requireName(playerName);
         resetTargetVelocityPrediction();
         resetTargetPlayerLookup();
+        resetPortalTravelContext(true);
         guardRadius = radius;
         targetLostTicks = 0;
         guardThreatEntityId = -1;
@@ -505,6 +838,7 @@ public final class BehaviorState implements DisposableAttachment {
         targetName = null;
         resetTargetVelocityPrediction();
         resetTargetPlayerLookup();
+        resetPortalTravelContext(true);
         targetLostTicks = 0;
         guardThreatEntityId = -1;
         guardThreatScanInitialized = false;
@@ -881,6 +1215,25 @@ public final class BehaviorState implements DisposableAttachment {
         disposed = true;
         mode = BehaviorMode.IDLE;
         targetName = null;
+        portalTravelEnabled = false;
+        portalMovementManagedBySwarm = false;
+        portalPhase = PortalPhase.NONE;
+        targetPortalPos = null;
+        portalTicks = 0;
+        lastKnownDimension = null;
+        lastKnownDimensionString = null;
+        lastPortalCounterTick = Long.MIN_VALUE;
+        lastPortalSearchTick = Long.MIN_VALUE;
+        lastPortalFullSearchTick = Long.MIN_VALUE;
+        nextPortalSearchTick = Long.MIN_VALUE;
+        portalAbortExitTicks = 0;
+        lastPortalAbortTick = Long.MIN_VALUE;
+        hasLastKnownLeaderPosition = false;
+        lastKnownLeaderX = 0.0D;
+        lastKnownLeaderY = 0.0D;
+        lastKnownLeaderZ = 0.0D;
+        lastKnownLeaderDimension = null;
+        lastKnownLeaderTick = Long.MIN_VALUE;
         targetLostTicks = 0;
         guardThreatEntityId = -1;
         resetTargetPlayerLookup();

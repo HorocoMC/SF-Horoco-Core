@@ -4,6 +4,7 @@ import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class BehaviorStateTest {
@@ -12,6 +13,9 @@ class BehaviorStateTest {
         var state = new BehaviorState();
 
         assertEquals(BehaviorMode.IDLE, state.mode());
+        assertTrue(state.portalTravelEnabled());
+        assertEquals(BehaviorState.PortalPhase.NONE, state.portalPhase());
+        assertEquals(0, state.portalTicks());
         assertFalse(state.autoCriticals());
         assertTrue(state.autoTotem());
         assertTrue(state.autoEat());
@@ -229,5 +233,84 @@ class BehaviorStateTest {
         state.dispose();
         assertTrue(state.isDisposed());
         assertEquals(BehaviorMode.IDLE, state.mode());
+    }
+
+    @Test
+    void portalContextSnapshotsCoordinatesAndCountsEachSerializedTickOnce() {
+        var state = new BehaviorState();
+        state.updateLastKnownDimension(net.minecraft.world.level.Level.OVERWORLD);
+        state.recordLastKnownLeaderPosition(
+            10.25D, 64.0D, -3.5D, net.minecraft.world.level.Level.OVERWORLD, 8L);
+
+        assertEquals(net.minecraft.world.level.Level.OVERWORLD, state.lastKnownDimension());
+        assertTrue(state.hasLastKnownLeaderPosition());
+        assertEquals(10.25D, state.lastKnownLeaderX());
+        assertEquals(64.0D, state.lastKnownLeaderY());
+        assertEquals(-3.5D, state.lastKnownLeaderZ());
+        assertEquals(8L, state.lastKnownLeaderTick());
+
+        var mutablePortal = new net.minecraft.core.BlockPos.MutableBlockPos().set(4, 65, 9);
+        assertTrue(state.beginPortalApproach(
+            mutablePortal, net.minecraft.world.level.Level.OVERWORLD, 20L));
+        mutablePortal.set(90, 80, 90);
+        assertEquals(new net.minecraft.core.BlockPos(4, 65, 9), state.targetPortalPos());
+        assertEquals(BehaviorState.PortalPhase.APPROACHING, state.portalPhase());
+        var canonicalPortal = new net.minecraft.core.BlockPos.MutableBlockPos().set(5, 65, 9);
+        state.setTargetPortalPosition(canonicalPortal);
+        canonicalPortal.set(91, 80, 91);
+        assertEquals(new net.minecraft.core.BlockPos(5, 65, 9), state.targetPortalPos());
+
+        assertEquals(0, state.advancePortalTicks(20L));
+        assertEquals(1, state.advancePortalTicks(21L));
+        assertEquals(1, state.advancePortalTicks(21L));
+        state.setPortalPhase(BehaviorState.PortalPhase.STANDING_IN_PORTAL, 22L);
+        assertEquals(0, state.advancePortalTicks(22L));
+        assertEquals(1, state.advancePortalTicks(23L));
+
+        state.finishPortalJourney(net.minecraft.world.level.Level.NETHER);
+        assertEquals(BehaviorState.PortalPhase.NONE, state.portalPhase());
+        assertEquals(0, state.portalTicks());
+        assertEquals(net.minecraft.world.level.Level.NETHER, state.lastKnownDimension());
+        assertNull(state.targetPortalPos());
+    }
+
+    @Test
+    void portalSearchThrottleAllowsOneSameTickUpgradeForKnownDimensionMismatch() {
+        var state = new BehaviorState();
+
+        assertTrue(state.shouldSearchForPortal(10L, 20, false, false));
+        assertTrue(state.shouldSearchForPortal(10L, 20, true, true));
+        assertFalse(state.shouldSearchForPortal(10L, 20, true, true));
+        assertFalse(state.shouldSearchForPortal(11L, 20, true, true));
+        assertTrue(state.shouldSearchForPortal(30L, 20, false, true));
+    }
+
+    @Test
+    void aDimensionChangeWinsAgainstAnInProgressPortalTimeoutExit() {
+        var state = new BehaviorState();
+        state.updateLastKnownDimension(net.minecraft.world.level.Level.OVERWORLD);
+        state.beginPortalTimeoutExit(
+            net.minecraft.world.level.Level.OVERWORLD, 40L, 12, 120);
+        assertEquals(12, state.portalAbortExitTicks());
+
+        state.setPortalPhase(BehaviorState.PortalPhase.STEPPING_OUT, 41L);
+
+        assertEquals(BehaviorState.PortalPhase.STEPPING_OUT, state.portalPhase());
+        assertEquals(0, state.portalAbortExitTicks());
+        assertEquals(0, state.advancePortalTicks(41L));
+    }
+
+    @Test
+    void disablingPortalTravelIsPerBotAndRequestsInputCleanup() {
+        var state = new BehaviorState();
+        assertTrue(state.portalTravelEnabled());
+        state.setPortalTravelEnabled(false);
+        assertFalse(state.portalTravelEnabled());
+        assertTrue(state.consumeInputResetRequest());
+        assertFalse(state.consumeInputResetRequest());
+
+        state.setPortalTravelEnabled(true);
+        assertTrue(state.portalTravelEnabled());
+        assertTrue(state.consumeInputResetRequest());
     }
 }
