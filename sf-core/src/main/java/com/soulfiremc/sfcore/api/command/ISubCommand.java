@@ -31,6 +31,15 @@ public interface ISubCommand {
     }
 
     /**
+     * Whether the terminal bridge should invoke this command only once for a selected Bot scope,
+     * rather than once per visible Bot. Use this for instance/global operations whose handler still
+     * requires a {@link BotContext} for its existing API and reply routing.
+     */
+    default boolean executeOnceForClientConsole() {
+        return false;
+    }
+
+    /**
      * Execute this command. The array excludes the command name and is a fresh copy for each call.
      *
      * @param ctx context of the bot that received the command

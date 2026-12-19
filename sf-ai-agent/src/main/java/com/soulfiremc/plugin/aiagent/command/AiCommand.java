@@ -33,6 +33,11 @@ public final class AiCommand implements TypedSubCommand {
     }
 
     @Override
+    public boolean executeOnceForClientConsole() {
+        return true;
+    }
+
+    @Override
     public void execute(BotContext context, CommandInvocation invocation) {
         List<String> args = invocation.positionalArguments();
         final boolean thinkForThisTurn;

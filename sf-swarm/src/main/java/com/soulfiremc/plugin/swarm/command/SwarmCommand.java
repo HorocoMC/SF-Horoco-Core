@@ -30,7 +30,12 @@ public final class SwarmCommand implements TypedSubCommand {
 
     @Override
     public boolean canExecute(CommandSource source) {
-        return source == CommandSource.IN_GAME_CHAT;
+        return source == CommandSource.IN_GAME_CHAT || source == CommandSource.CLIENT_CONSOLE;
+    }
+
+    @Override
+    public boolean executeOnceForClientConsole() {
+        return true;
     }
 
     @Override
@@ -341,7 +346,7 @@ public final class SwarmCommand implements TypedSubCommand {
             return;
         }
         try {
-            context.connection().sendChatMessage(message);
+            context.sendCommandOutput(message);
         } catch (IllegalStateException closedDuringReply) {
             // The in-game chat Bot may disconnect after the command was queued.
         }

@@ -34,6 +34,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -198,13 +199,14 @@ public final class AiAgentService implements AutoCloseable {
         boolean thinkForThisTurn,
         String source
     ) {
+        var output = context == null ? null : context.commandOutput();
         var result = askAsync(context, prompt, thinkForThisTurn, source);
         result.whenComplete((response, failure) -> {
             if (failure != null) {
-                queueChatMessage(context, failureChatMessage(unwrap(failure)));
+                queueChatMessage(context, failureChatMessage(unwrap(failure)), output);
                 return;
             }
-            queueChatMessage(context, formatResponse(response));
+            queueChatMessage(context, formatResponse(response), output);
         });
         return result;
     }
@@ -288,10 +290,27 @@ public final class AiAgentService implements AutoCloseable {
     }
 
     public boolean queueChatMessage(BotContext context, String message) {
-        if (context == null || context.isClosed() || message == null || message.isBlank() || !active.get()) {
+        return queueChatMessage(context, message, context == null ? null : context.commandOutput());
+    }
+
+    /** Sends through a captured command output route, or queues a normal game-chat reply. */
+    public boolean queueChatMessage(BotContext context, String message, Consumer<String> output) {
+        if (context == null || message == null || message.isBlank() || !active.get()) {
             return false;
         }
         var safeMessage = sanitizeChatReply(message);
+        if (output != null) {
+            try {
+                output.accept(safeMessage);
+                return true;
+            } catch (RuntimeException failure) {
+                LOGGER.debug("Could not send AI command output for Bot {}", context.getBotName(), failure);
+                return false;
+            }
+        }
+        if (context.isClosed()) {
+            return false;
+        }
         return context.enqueueTask(tickContext -> {
             if (!active.get() || tickContext.isClosed()) {
                 return;

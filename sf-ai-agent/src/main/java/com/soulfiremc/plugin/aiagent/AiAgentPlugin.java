@@ -24,7 +24,7 @@ public final class AiAgentPlugin extends ExternalPlugin {
     public AiAgentPlugin() {
         super(new PluginInfo(
             "sf-ai-agent",
-            "1.2.0",
+            "1.2.1",
             "Asynchronous, provider-configurable AI agent with safe Bot, Elytra, and swarm actions.",
             "SoulFire",
             "AGPL-3.0-only",

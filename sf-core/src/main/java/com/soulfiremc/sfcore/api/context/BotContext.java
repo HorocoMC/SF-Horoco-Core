@@ -47,6 +47,9 @@ public final class BotContext implements AutoCloseable {
     /** External command/network work is serialized onto this Bot's tick thread. */
     private final BotTaskQueue taskQueue = new BotTaskQueue();
 
+    /** Per-thread output route active only while a command is synchronously executing. */
+    private final ThreadLocal<Consumer<String>> commandOutput = new ThreadLocal<>();
+
     /** 关闭后置空，避免被外部暂存的 Context 间接持有 Minecraft / LocalPlayer / ClientLevel。 */
     private volatile BotConnection connection;
 
@@ -133,6 +136,43 @@ public final class BotContext implements AutoCloseable {
     /** Enqueues external work for the next Bot tick. */
     public boolean enqueueTask(Consumer<BotContext> task) {
         return !closed && taskQueue.enqueue(task);
+    }
+
+    /**
+     * Returns the command-output route active on the current thread, or {@code null} when a command
+     * is not being executed on behalf of an external console caller. Async commands should capture
+     * this value before leaving the current call stack.
+     */
+    public Consumer<String> commandOutput() {
+        return commandOutput.get();
+    }
+
+    /** Runs one command with an output route and restores any enclosing route afterwards. */
+    public void runWithCommandOutput(Consumer<String> output, Runnable action) {
+        Objects.requireNonNull(output, "output must not be null");
+        Objects.requireNonNull(action, "action must not be null");
+        var previous = commandOutput.get();
+        commandOutput.set(output);
+        try {
+            action.run();
+        } finally {
+            if (previous == null) {
+                commandOutput.remove();
+            } else {
+                commandOutput.set(previous);
+            }
+        }
+    }
+
+    /** Sends a command reply to the active external caller, or to this Bot's game chat otherwise. */
+    public void sendCommandOutput(String message) {
+        Objects.requireNonNull(message, "message must not be null");
+        var output = commandOutput.get();
+        if (output != null) {
+            output.accept(message);
+        } else {
+            connection().sendChatMessage(message);
+        }
     }
 
     /**

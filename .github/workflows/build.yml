@@ -18,7 +18,7 @@ on:
         description: Existing release tag to attach the JARs to; its source must match this build
         type: string
         required: false
-        default: v1.2.0
+        default: v1.2.1
 
 permissions:
   contents: read

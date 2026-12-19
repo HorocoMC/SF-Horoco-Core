@@ -150,6 +150,7 @@ class CommandManagerTest {
         assertTrue(command.canExecute(CommandSource.CLIENT_CONSOLE));
         assertTrue(command.canExecute(CommandSource.SYSTEM_INTERNAL));
         assertFalse(command.canExecute(null));
+        assertFalse(command.executeOnceForClientConsole(), "commands fan out to each selected Bot by default");
         assertTrue(new CommandManager.PingCommand().canExecute(CommandSource.IN_GAME_CHAT));
     }
 
