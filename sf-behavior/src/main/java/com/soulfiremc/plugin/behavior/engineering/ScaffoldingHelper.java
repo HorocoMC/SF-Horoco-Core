@@ -76,14 +76,14 @@ public final class ScaffoldingHelper {
         var floorZ = floor(playerZ);
         BlockPos.MutableBlockPos front = engineering.probeScratch().set(
             floorX + direction.getStepX(), floorY, floorZ + direction.getStepZ());
-        if (!level.hasChunkAt(front)) {
+        if (!level.isLoaded(front)) {
             hold(context, false, false);
             return true;
         }
         BlockState feetBlock = level.getBlockState(front);
         var wallAtFeet = SafeBlockPolicy.hasSolidCollision(feetBlock, level, front);
         front.set(floorX + direction.getStepX(), floorY + 1, floorZ + direction.getStepZ());
-        if (!level.hasChunkAt(front)) {
+        if (!level.isLoaded(front)) {
             hold(context, false, false);
             return true;
         }
@@ -137,7 +137,7 @@ public final class ScaffoldingHelper {
             return true;
         }
         BlockPos.MutableBlockPos target = engineering.positionScratch().set(targetX, targetY, targetZ);
-        if (!level.hasChunkAt(target)) {
+        if (!level.isLoaded(target)) {
             hold(context, false, false);
             return true;
         }
@@ -145,7 +145,7 @@ public final class ScaffoldingHelper {
             return true;
         }
         BlockPos.MutableBlockPos support = engineering.supportScratch().set(targetX, targetY - 1, targetZ);
-        if (!level.hasChunkAt(support)) {
+        if (!level.isLoaded(support)) {
             hold(context, false, false);
             return true;
         }

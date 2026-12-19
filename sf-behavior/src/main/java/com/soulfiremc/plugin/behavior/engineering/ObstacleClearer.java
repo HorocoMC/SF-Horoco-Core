@@ -139,7 +139,7 @@ public final class ObstacleClearer {
             var blockZ = originZ + direction.getStepZ() * distance;
             for (var height = 0; height < 2; height++) {
                 position.set(blockX, originY + height, blockZ);
-                if (!level.hasChunkAt(position)) {
+                if (!level.isLoaded(position)) {
                     finishWithMessage(context, state, player,
                         "[sf-behavior] Clear stopped: the corridor leaves loaded chunks.");
                     return true;
@@ -249,7 +249,7 @@ public final class ObstacleClearer {
             engineering.clearMiningTarget();
             return true;
         }
-        if (!level.hasChunkAt(target)) {
+        if (!level.isLoaded(target)) {
             finishWithMessage(context, state, player, "[sf-behavior] Clear stopped: target chunk unloaded.");
             return true;
         }
@@ -282,7 +282,7 @@ public final class ObstacleClearer {
             InteractionHand.MAIN_HAND,
             player.getItemInHand(InteractionHand.MAIN_HAND).getAttackAnimation(),
             false);
-        var targetStillLoaded = level.hasChunkAt(target);
+        var targetStillLoaded = level.isLoaded(target);
         if (destroyed || (targetStillLoaded && level.getBlockState(target).isAir())) {
             engineering.markMiningDestroyed();
             restoreTool(engineering, player);

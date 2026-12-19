@@ -74,7 +74,7 @@ public final class BridgingHelper {
         var floorY = floor(playerY);
         var floorZ = floor(playerZ);
         var support = engineering.supportScratch().set(floorX, floorY - 1, floorZ);
-        if (!level.hasChunkAt(support)) {
+        if (!level.isLoaded(support)) {
             cancel(context, engineering, player);
             holdAtEdge(context);
             warnOnce(context, engineering, "Bridge paused: the support chunk is not loaded; waiting before probing the edge.");
@@ -97,7 +97,7 @@ public final class BridgingHelper {
             return continueConfirmation(
                 context, engineering, player, level, target, targetX, targetY, targetZ, currentTick);
         }
-        if (!level.hasChunkAt(target)) {
+        if (!level.isLoaded(target)) {
             holdAtEdge(context);
             warnOnce(context, engineering, "Bridge paused: the target chunk is not loaded; waiting before placement.");
             return true;
@@ -120,7 +120,7 @@ public final class BridgingHelper {
             targetX + direction.getStepX() * MAX_SAFE_GAP,
             targetY,
             targetZ + direction.getStepZ() * MAX_SAFE_GAP);
-        if (!level.hasChunkAt(landing)) {
+        if (!level.isLoaded(landing)) {
             holdAtEdge(context);
             warnOnce(context, engineering, "Bridge paused: landing area is not loaded.");
             return true;
@@ -251,7 +251,7 @@ public final class BridgingHelper {
             warnOnce(context, engineering, "Bridge paused: movement changed before placement was confirmed.");
             return true;
         }
-        if (!level.hasChunkAt(target)) {
+        if (!level.isLoaded(target)) {
             cancel(context, engineering, player);
             holdAtEdgeForCancellationTick(context);
             warnOnce(context, engineering, "Bridge paused: the placement target chunk unloaded.");
