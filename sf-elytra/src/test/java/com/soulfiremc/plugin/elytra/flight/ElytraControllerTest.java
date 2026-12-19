@@ -1,7 +1,10 @@
 package com.soulfiremc.plugin.elytra.flight;
 
 import net.minecraft.SharedConstants;
+import net.minecraft.core.component.DataComponentMap;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.server.Bootstrap;
+import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import org.junit.jupiter.api.BeforeAll;
@@ -16,6 +19,19 @@ class ElytraControllerTest {
         SharedConstants.tryDetectVersion();
         SharedConstants.CHECK_DATA_FIXER_SCHEMA = false;
         Bootstrap.bootStrap();
+        bindItemComponents(Items.ELYTRA, 432);
+        bindItemComponents(Items.IRON_CHESTPLATE, 240);
+    }
+
+    private static void bindItemComponents(Item item, int maxDamage) {
+        // Minecraft 26.3 binds item defaults during data loading; these tests need only durability defaults.
+        var holder = item.builtInRegistryHolder();
+        if (holder.areComponentsBound()) {
+            return;
+        }
+
+        var components = DataComponentMap.builder().set(DataComponents.MAX_DAMAGE, maxDamage).build();
+        holder.bindComponents(components);
     }
 
     @Test
