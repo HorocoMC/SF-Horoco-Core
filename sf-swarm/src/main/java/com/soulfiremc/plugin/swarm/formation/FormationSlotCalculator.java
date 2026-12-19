@@ -66,7 +66,7 @@ public final class FormationSlotCalculator {
 
     /**
      * Rotates a local formation offset into world coordinates without allocating intermediate
-     * vectors. Minecraft yaw zero faces +Z; positive right is rotated clockwise from that heading.
+     * vectors. Minecraft yaw zero faces +Z; local right and back use the explicitly defined formation basis.
      */
     public static MutablePosition toWorldPosition(
         MutableOffset offset,
@@ -86,8 +86,12 @@ public final class FormationSlotCalculator {
         var yaw = Math.toRadians(leaderYaw);
         var sin = Math.sin(yaw);
         var cos = Math.cos(yaw);
-        var x = leaderX + cos * offset.right() + sin * offset.back();
-        var z = leaderZ + sin * offset.right() - cos * offset.back();
+        var rightX = -cos;
+        var rightZ = -sin;
+        var backX = sin;
+        var backZ = -cos;
+        var x = leaderX + offset.right() * rightX + offset.back() * backX;
+        var z = leaderZ + offset.right() * rightZ + offset.back() * backZ;
         return output.set(x, leaderY, z);
     }
 

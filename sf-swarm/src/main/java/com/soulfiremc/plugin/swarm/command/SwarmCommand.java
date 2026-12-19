@@ -58,6 +58,7 @@ public final class SwarmCommand implements TypedSubCommand {
             case "unlock" -> unlock(context, args);
             case "stop" -> stop(context, args);
             case "status" -> status(context, args);
+            case "debug" -> debug(context, args);
             case "shape", "formation" -> setShape(context, args);
             default -> reply(context, usage());
         }
@@ -275,6 +276,33 @@ public final class SwarmCommand implements TypedSubCommand {
         reply(context, "Swarm stop queued; formation leases and swarm-launched charges will release on each Bot tick.");
     }
 
+    private static void debug(BotContext context, List<String> args) {
+        if (args.size() != 1) {
+            reply(context, "Usage: #swarm debug");
+            return;
+        }
+        var state = context.getAttachmentOrNull(com.soulfiremc.plugin.swarm.state.SwarmState.class);
+        var minecraft = context.connection().minecraft();
+        var player = minecraft == null ? null : minecraft.player;
+        if (state == null || player == null) {
+            reply(context, "Swarm state or player unavailable.");
+            return;
+        }
+        var parent = state.hasAnchor()
+            ? String.format(Locale.ROOT, "(%.2f, %.2f, %.2f)", state.anchorX(), state.anchorY(), state.anchorZ())
+            : "unavailable";
+        var target = state.hasTarget()
+            ? String.format(Locale.ROOT, "(%.2f, %.2f)", state.targetX(), state.targetZ()) : "unavailable";
+        var distance = state.hasTarget()
+            ? String.format(Locale.ROOT, "%.2f", Math.hypot(state.targetX() - player.getX(), state.targetZ() - player.getZ()))
+            : "unavailable";
+        var status = !state.hasAnchor() || !state.hasTarget() ? "waiting for snapshot/target"
+            : state.inPosition() ? "in position" : "moving";
+        reply(context, String.format(Locale.ROOT,
+            "role=%s parent=%s %s slot=%s position=(%.2f, %.2f) distance=%s state=%s",
+            state.role(), state.parentName(), parent, target, player.getX(), player.getZ(), distance, status));
+    }
+
     private static void status(BotContext context, List<String> args) {
         if (args.size() != 1) {
             reply(context, "Usage: #swarm status");
@@ -355,6 +383,6 @@ public final class SwarmCommand implements TypedSubCommand {
     private static String usage() {
         return "Usage: #swarm start <commander> [shape] [generals] | launch | tier <n> <title> <count|all|bot,...>"
             + " | assign <bot> <parent|auto> | attack|charge <target> [root] | reform [root]"
-            + " | shape <shape> | lock | unlock | status | stop";
+            + " | shape <shape> | lock | unlock | status | debug | stop";
     }
 }

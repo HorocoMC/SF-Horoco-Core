@@ -39,6 +39,7 @@ public final class SwarmState implements DisposableAttachment {
     private volatile int chargeSlotIndex;
     private volatile int chargeSlotCount = 1;
     private volatile boolean hasAnchor;
+    private volatile boolean inPosition;
     private volatile double anchorX;
     private volatile double anchorY;
     private volatile double anchorZ;
@@ -181,6 +182,15 @@ public final class SwarmState implements DisposableAttachment {
 
     public long rosterGeneration() {
         return rosterGeneration;
+    }
+
+    public boolean inPosition() {
+        return inPosition;
+    }
+
+    public synchronized boolean updateInPosition(double distanceSquared) {
+        inPosition = inPosition ? distanceSquared <= 1.25D * 1.25D : distanceSquared <= 0.45D * 0.45D;
+        return inPosition;
     }
 
     public boolean hasAnchor() {
@@ -357,6 +367,7 @@ public final class SwarmState implements DisposableAttachment {
         nextParentLookupTick = 0L;
         portalTransitSession = null;
         hasAnchor = false;
+        inPosition = false;
         hasTarget = false;
         targetLostTicks = 0;
         resetCollisionAvoidance();
@@ -407,6 +418,7 @@ public final class SwarmState implements DisposableAttachment {
         nextParentLookupTick = 0L;
         portalTransitSession = null;
         hasAnchor = false;
+        inPosition = false;
         hasTarget = false;
         targetLostTicks = 0;
         resetCollisionAvoidance();
@@ -442,6 +454,7 @@ public final class SwarmState implements DisposableAttachment {
         nextParentLookupTick = 0L;
         portalTransitSession = null;
         hasAnchor = false;
+        inPosition = false;
         hasTarget = false;
         targetLostTicks = 0;
         resetCollisionAvoidance();
@@ -519,6 +532,7 @@ public final class SwarmState implements DisposableAttachment {
     }
 
     public synchronized void clearAnchor() {
+        inPosition = false;
         hasAnchor = false;
     }
 
@@ -603,6 +617,7 @@ public final class SwarmState implements DisposableAttachment {
         chargeSlotIndex = 0;
         chargeSlotCount = 1;
         hasAnchor = false;
+        inPosition = false;
         hasTarget = false;
         targetLostTicks = 0;
         movementActive = false;
