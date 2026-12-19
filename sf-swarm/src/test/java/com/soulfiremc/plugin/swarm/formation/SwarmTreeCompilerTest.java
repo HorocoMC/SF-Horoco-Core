@@ -158,6 +158,30 @@ class SwarmTreeCompilerTest {
             < crossWorld.membersByNormalizedName().get("zulu").offsetRight());
     }
 
+    @Test
+    void multiRowLeafSlotsAreAssignedInLateralOrderRatherThanRowOrder() {
+        var tiers = List.of(new SwarmTierDefinition(1, "Member", SwarmTierDefinition.UNBOUNDED, List.of()));
+        var names = List.of("Alpha", "Bravo", "Charlie", "Delta");
+        var positions = new java.util.HashMap<String, com.soulfiremc.plugin.swarm.state.SwarmGlobalConfig.PositionSnapshot>();
+        positions.put("commander", new com.soulfiremc.plugin.swarm.state.SwarmGlobalConfig.PositionSnapshot(
+            "Commander", 0, 64, 0, 0, "world", 1L));
+        for (var i = 0; i < names.size(); i++) {
+            var name = names.get(i);
+            positions.put(name.toLowerCase(java.util.Locale.ROOT),
+                new com.soulfiremc.plugin.swarm.state.SwarmGlobalConfig.PositionSnapshot(
+                    name, 10 - i * 5, 64, 0, 0, "world", 1L));
+        }
+        var tree = COMPILER.compile("Commander", FormationShape.SQUARE, tiers, Map.of(), names,
+            1L, 1L, 1L, positions);
+        for (var i = 1; i < names.size(); i++) {
+            var previous = tree.membersByNormalizedName().get(names.get(i - 1).toLowerCase(java.util.Locale.ROOT));
+            var current = tree.membersByNormalizedName().get(names.get(i).toLowerCase(java.util.Locale.ROOT));
+            assertTrue(previous.offsetRight() <= current.offsetRight());
+        }
+        assertEquals(4, tree.members().stream()
+            .map(member -> member.offsetRight() + ":" + member.offsetBack()).distinct().count());
+    }
+
     private static SwarmTreeCompiler.CompiledTree compile(
         List<SwarmTierDefinition> tiers,
         Map<String, String> overrides,

@@ -410,15 +410,15 @@ public final class SwarmTreeCompiler {
         for (var index = ordered.size() - 1; index >= 0; index--) {
             var node = ordered.get(index);
             node.children.sort(NODE_ORDER);
-            sortLeafSiblingsByPosition(node, positions);
             layoutChildren(node, shape);
+            assignLeafSlotsByPosition(node, positions);
         }
     }
 
     /** Preserve lateral order only when every sibling and its parent have usable same-world data.
      * Non-leaf branches retain their deterministic order and subtree geometry.
      */
-    private static void sortLeafSiblingsByPosition(Node parent, Map<String, PositionSnapshot> positions) {
+    private static void assignLeafSlotsByPosition(Node parent, Map<String, PositionSnapshot> positions) {
         if (parent.children.size() < 2) {
             return;
         }
@@ -432,6 +432,13 @@ public final class SwarmTreeCompiler {
                 return;
             }
         }
+        // Geometry is already laid out. Sort the actual slots, rather than the row-major
+        // indices: row-major order reverses lateral direction at every new row.
+        var slots = new ArrayList<Slot>(parent.children.size());
+        for (var child : parent.children) {
+            slots.add(new Slot(child.offsetRight, child.offsetBack));
+        }
+        slots.sort(Comparator.comparingDouble(Slot::right).thenComparingDouble(Slot::back));
         var yaw = Math.toRadians(anchor.yaw());
         var rightX = -Math.cos(yaw);
         var rightZ = -Math.sin(yaw);
@@ -440,6 +447,15 @@ public final class SwarmTreeCompiler {
                 var position = positions.get(child.normalizedName);
                 return (position.x() - anchor.x()) * rightX + (position.z() - anchor.z()) * rightZ;
             }).thenComparing(NODE_ORDER));
+        for (var index = 0; index < parent.children.size(); index++) {
+            var child = parent.children.get(index);
+            var slot = slots.get(index);
+            child.offsetRight = slot.right();
+            child.offsetBack = slot.back();
+        }
+    }
+
+    private record Slot(double right, double back) {
     }
 
     private static void layoutChildren(Node parent, FormationShape shape) {
