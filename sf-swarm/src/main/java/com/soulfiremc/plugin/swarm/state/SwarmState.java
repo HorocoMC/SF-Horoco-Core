@@ -40,6 +40,7 @@ public final class SwarmState implements DisposableAttachment {
     private volatile int chargeSlotCount = 1;
     private volatile boolean hasAnchor;
     private volatile boolean inPosition;
+    private long lastFormationSession = Long.MIN_VALUE;
     private volatile double anchorX;
     private volatile double anchorY;
     private volatile double anchorZ;
@@ -182,6 +183,15 @@ public final class SwarmState implements DisposableAttachment {
 
     public long rosterGeneration() {
         return rosterGeneration;
+    }
+
+    /** Called on the owning Bot tick to initialize a new formation session once. */
+    public synchronized boolean beginFormationSession(long session) {
+        if (lastFormationSession == session) {
+            return false;
+        }
+        lastFormationSession = session;
+        return true;
     }
 
     public boolean inPosition() {

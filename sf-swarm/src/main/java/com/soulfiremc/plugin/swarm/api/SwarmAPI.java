@@ -1,6 +1,7 @@
 package com.soulfiremc.plugin.swarm.api;
 
 import com.soulfiremc.plugin.behavior.api.BehaviorAPI;
+import com.soulfiremc.plugin.behavior.controller.MovementHelper;
 import com.soulfiremc.plugin.swarm.formation.SwarmCoordinator;
 import com.soulfiremc.plugin.swarm.formation.SwarmTreeCompiler;
 import com.soulfiremc.plugin.swarm.state.FormationShape;
@@ -10,6 +11,7 @@ import com.soulfiremc.plugin.swarm.state.SwarmTierDefinition;
 import com.soulfiremc.server.bot.BotConnection;
 import com.soulfiremc.sfcore.api.CoreAPI;
 import com.soulfiremc.sfcore.api.context.BotContext;
+import com.soulfiremc.sfcore.api.context.ActionPriority;
 
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -108,6 +110,7 @@ public final class SwarmAPI {
                 return;
             }
             var state = getState(context);
+            state.beginFormationSession(SwarmGlobalConfig.getInstance().formationSession());
             SwarmCoordinator.releaseFormation(context, state);
             state.startSwarmCharge(checkedTarget, slotIndex, memberCount);
             BehaviorAPI.getState(context).startAttack(checkedTarget);
@@ -129,8 +132,15 @@ public final class SwarmAPI {
             var swarmState = context.getAttachmentOrNull(SwarmState.class);
             if (swarmState != null) {
                 SwarmCoordinator.stopSwarmCommand(context, swarmState);
+                SwarmCoordinator.releaseFormation(context, swarmState);
+                swarmState.clearAnchor();
+                swarmState.clearTarget();
             }
-            BehaviorAPI.getState(context).stopBehavior();
+            var behaviorState = BehaviorAPI.getState(context);
+            behaviorState.stopBehavior();
+            // Clear only the behavior-owned lease, never overwrite flight or survival input.
+            MovementHelper.clearInputIfOwned(context, behaviorState, ActionPriority.COMBAT_FOLLOW,
+                "sf-behavior:movement");
         };
         return enqueueSelected(selected, action);
     }

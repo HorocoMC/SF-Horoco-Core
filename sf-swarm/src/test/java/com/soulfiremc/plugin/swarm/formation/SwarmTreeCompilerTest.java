@@ -130,6 +130,34 @@ class SwarmTreeCompilerTest {
         assertEquals("Alpha", afterRecovery.membersByNormalizedName().get("charlie").parentName());
     }
 
+    @Test
+    void leafSlotsFollowSameWorldLateralOrderAndFallBackWhenPositionsAreMissing() {
+        var tiers = List.of(new SwarmTierDefinition(1, "Member", SwarmTierDefinition.UNBOUNDED, List.of()));
+        var parent = new com.soulfiremc.plugin.swarm.state.SwarmGlobalConfig.PositionSnapshot(
+            "Commander", 0, 64, 0, 0, "overworld", 1L);
+        var alpha = new com.soulfiremc.plugin.swarm.state.SwarmGlobalConfig.PositionSnapshot(
+            "Alpha", -10, 64, 0, 0, "overworld", 1L);
+        var zulu = new com.soulfiremc.plugin.swarm.state.SwarmGlobalConfig.PositionSnapshot(
+            "Zulu", 10, 64, 0, 0, "overworld", 1L);
+        var names = List.of("Alpha", "Zulu");
+        var sorted = COMPILER.compile("Commander", FormationShape.LINE, tiers, Map.of(), names,
+            1L, 1L, 1L, Map.of("commander", parent, "alpha", alpha, "zulu", zulu));
+        assertTrue(sorted.membersByNormalizedName().get("zulu").offsetRight()
+            < sorted.membersByNormalizedName().get("alpha").offsetRight());
+
+        var fallback = COMPILER.compile("Commander", FormationShape.LINE, tiers, Map.of(), names,
+            2L, 1L, 1L, Map.of("commander", parent, "alpha", alpha));
+        assertTrue(fallback.membersByNormalizedName().get("alpha").offsetRight()
+            < fallback.membersByNormalizedName().get("zulu").offsetRight());
+
+        var otherWorld = new com.soulfiremc.plugin.swarm.state.SwarmGlobalConfig.PositionSnapshot(
+            "Zulu", 10, 64, 0, 0, "nether", 1L);
+        var crossWorld = COMPILER.compile("Commander", FormationShape.LINE, tiers, Map.of(), names,
+            3L, 1L, 1L, Map.of("commander", parent, "alpha", alpha, "zulu", otherWorld));
+        assertTrue(crossWorld.membersByNormalizedName().get("alpha").offsetRight()
+            < crossWorld.membersByNormalizedName().get("zulu").offsetRight());
+    }
+
     private static SwarmTreeCompiler.CompiledTree compile(
         List<SwarmTierDefinition> tiers,
         Map<String, String> overrides,

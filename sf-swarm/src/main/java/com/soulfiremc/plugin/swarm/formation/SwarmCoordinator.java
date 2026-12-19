@@ -18,11 +18,13 @@ import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.level.block.Block;
 
 /** O(1) Bot-local tick controller backed by the slow-path compiled N-tier tree. */
 public final class SwarmCoordinator {
     public static final String FORMATION_OWNER_ID = "sf-swarm:formation";
     private static final long POSITION_PUBLISH_INTERVAL_NANOS = 100_000_000L;
+    private static final double ARRIVAL_DISTANCE_SQUARED = 2.25D; // Charge-ring tolerance, not formation hysteresis.
     private static final double ENCIRCLEMENT_RADIUS = 3.15D;
     private static final int OPEN_ARC_PROBE_COUNT = 16;
     private static final int MAX_CHARGE_TARGET_LOST_TICKS = 200;
@@ -92,12 +94,14 @@ public final class SwarmCoordinator {
             releaseFormation(context, state);
             return;
         }
+        var newlyAssigned = false;
         if (state.treeGeneration() != tree.generation()) {
             var member = tree.membersByNormalizedName().get(botKey);
             if (member == null) {
                 stopSwarmCommand(context, state);
                 releaseFormation(context, state);
             }
+            newlyAssigned = member != null && state.role() == SwarmRole.NONE;
             state.applyCompiledMember(member, tree.generation());
         }
         if (state.role() == SwarmRole.NONE) {
@@ -116,6 +120,13 @@ public final class SwarmCoordinator {
         } catch (IllegalStateException closedDuringTick) {
             releaseFormation(context, state);
             return;
+        }
+        var newSession = state.beginFormationSession(GLOBAL.formationSession());
+        if (newSession || (newlyAssigned && !state.isCharging())) {
+            stopSwarmCommand(context, state);
+            behaviorState.stopBehavior();
+            MovementHelper.clearInputIfOwned(context, behaviorState, ActionPriority.COMBAT_FOLLOW,
+                "sf-behavior:movement");
         }
         if (state.isCharging()) {
             tickChargeFormation(context, state, player);
@@ -255,11 +266,18 @@ public final class SwarmCoordinator {
 
         var sprint = (parentSprinting && slotDistanceSquared > 1.4D * 1.4D)
             || (slotDistanceSquared >= 4.5D * 4.5D && distanceSquared > 144.0D);
-        var angle = MovementHelper.faceToward(context, player, target.x(), target.y(), target.z(),
+        // Steer horizontally: a large terrain height difference must not force the camera down
+        // or cause us to walk in the wrong direction while the yaw is still catching up.
+        var angle = MovementHelper.faceToward(context, player, target.x(), player.getEyeY(), target.z(),
             behaviorState.rotationScratch(), ActionPriority.SWARM_FORMATION, FORMATION_OWNER_ID,
             GLOBAL.formationTurnRateDegreesPerTick());
+        if (Float.isFinite(angle) && angle > 45.0F * 45.0F) {
+            holdPosition(context, behaviorState);
+            return;
+        }
         var accepted = Float.isFinite(angle) && MovementHelper.moveForward(context, behaviorState, player,
-            sprint, player.horizontalCollision || shouldJumpStep(state, player),
+            sprint, player.horizontalCollision || shouldJumpStep(state, player)
+                || (slotDistanceSquared > 1.7D * 1.7D && shouldJumpGap(state, player)),
             ActionPriority.SWARM_FORMATION, FORMATION_OWNER_ID);
         if (accepted) {
             state.markMovementActive();
@@ -301,6 +319,61 @@ public final class SwarmCoordinator {
             }
         }
         return true;
+    }
+
+    /**
+     * Detect only a single empty block with a full, dry landing and clear headroom.
+     * MovementHelper still performs its own hazard check and may veto the jump.
+     */
+    private static boolean shouldJumpGap(SwarmState state, LocalPlayer player) {
+        if (!player.onGround() || !(player.level() instanceof ClientLevel level)) {
+            return false;
+        }
+        var yaw = Math.toRadians(player.getYRot());
+        var dx = -Math.sin(yaw);
+        var dz = Math.cos(yaw);
+        var gapX = (int) Math.floor(player.getX() + dx * 0.7D);
+        var gapZ = (int) Math.floor(player.getZ() + dz * 0.7D);
+        var landX = (int) Math.floor(player.getX() + dx * 1.7D);
+        var landZ = (int) Math.floor(player.getZ() + dz * 1.7D);
+        var currentX = (int) Math.floor(player.getX());
+        var currentZ = (int) Math.floor(player.getZ());
+        if ((gapX == currentX && gapZ == currentZ) || (gapX == landX && gapZ == landZ)) {
+            return false;
+        }
+        var y = (int) Math.floor(player.getY());
+        var probe = state.terrainProbeScratch();
+        probe.set(gapX, y - 1, gapZ);
+        if (!level.isLoaded(probe) || !level.getBlockState(probe).isAir()) {
+            return false;
+        }
+        probe.set(landX, y - 1, landZ);
+        if (!level.isLoaded(probe)) {
+            return false;
+        }
+        var floor = level.getBlockState(probe);
+        if (!floor.getFluidState().isEmpty() || !Block.isShapeFullBlock(floor.getCollisionShape(level, probe))) {
+            return false;
+        }
+        for (int offset = 0; offset <= 2; offset++) {
+            probe.set(gapX, y + offset, gapZ);
+            if (!isClearTerrain(level, probe)) {
+                return false;
+            }
+            probe.set(landX, y + offset, landZ);
+            if (!isClearTerrain(level, probe)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static boolean isClearTerrain(ClientLevel level, BlockPos.MutableBlockPos probe) {
+        if (!level.isLoaded(probe)) {
+            return false;
+        }
+        var block = level.getBlockState(probe);
+        return block.getFluidState().isEmpty() && block.getCollisionShape(level, probe).isEmpty();
     }
 
     private static void holdPosition(BotContext context, BehaviorState state) {

@@ -12,6 +12,15 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class SwarmStateTest {
     @Test
+    void formationSessionIsConsumedOnce() {
+        var state = new SwarmState();
+        assertTrue(state.beginFormationSession(1L));
+        assertFalse(state.beginFormationSession(1L));
+        assertTrue(state.beginFormationSession(2L));
+        assertFalse(state.beginFormationSession(2L));
+    }
+
+    @Test
     void formationArrivalUsesHysteresisAndClearsWhenAnchorIsLost() {
         var state = new SwarmState();
         assertFalse(state.updateInPosition(0.46D * 0.46D));

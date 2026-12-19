@@ -2,6 +2,7 @@ package com.soulfiremc.plugin.swarm.formation;
 
 import com.soulfiremc.plugin.swarm.state.FormationShape;
 import com.soulfiremc.plugin.swarm.state.SwarmTierDefinition;
+import com.soulfiremc.plugin.swarm.state.SwarmGlobalConfig.PositionSnapshot;
 
 import java.util.ArrayList;
 import java.util.Collection;
@@ -33,6 +34,17 @@ public final class SwarmTreeCompiler {
         long configurationRevision,
         long rosterFingerprint
     ) {
+        return compile(commanderName, shape, tierDefinitions, parentOverrides, onlineBotNames,
+            generation, configurationRevision, rosterFingerprint, Map.of());
+    }
+
+    /** Compile using a slow-path snapshot of fresh positions, keyed by normalized game name. */
+    public CompiledTree compile(
+        String commanderName, FormationShape shape, List<SwarmTierDefinition> tierDefinitions,
+        Map<String, String> parentOverrides, Collection<String> onlineBotNames, long generation,
+        long configurationRevision, long rosterFingerprint, Map<String, PositionSnapshot> positions
+    ) {
+        Objects.requireNonNull(positions, "positions must not be null");
         var checkedCommander = requireName(commanderName, "commander name");
         Objects.requireNonNull(shape, "shape must not be null");
         Objects.requireNonNull(tierDefinitions, "tierDefinitions must not be null");
@@ -207,7 +219,7 @@ public final class SwarmTreeCompiler {
         }
 
         validateCompiledTree(root, nodesByKey);
-        layoutBottomUp(root, shape);
+        layoutBottomUp(root, shape, positions);
 
         var members = new ArrayList<CompiledMember>(nodesByKey.size());
         var membersByKey = new HashMap<String, CompiledMember>(nodesByKey.size());
@@ -384,7 +396,7 @@ public final class SwarmTreeCompiler {
         }
     }
 
-    private static void layoutBottomUp(Node root, FormationShape shape) {
+    private static void layoutBottomUp(Node root, FormationShape shape, Map<String, PositionSnapshot> positions) {
         var ordered = new ArrayList<Node>();
         var pending = new ArrayList<Node>();
         pending.add(root);
@@ -398,8 +410,36 @@ public final class SwarmTreeCompiler {
         for (var index = ordered.size() - 1; index >= 0; index--) {
             var node = ordered.get(index);
             node.children.sort(NODE_ORDER);
+            sortLeafSiblingsByPosition(node, positions);
             layoutChildren(node, shape);
         }
+    }
+
+    /** Preserve lateral order only when every sibling and its parent have usable same-world data.
+     * Non-leaf branches retain their deterministic order and subtree geometry.
+     */
+    private static void sortLeafSiblingsByPosition(Node parent, Map<String, PositionSnapshot> positions) {
+        if (parent.children.size() < 2) {
+            return;
+        }
+        var anchor = positions.get(parent.normalizedName);
+        if (anchor == null) {
+            return;
+        }
+        for (var child : parent.children) {
+            var position = positions.get(child.normalizedName);
+            if (!child.children.isEmpty() || position == null || !anchor.worldKey().equals(position.worldKey())) {
+                return;
+            }
+        }
+        var yaw = Math.toRadians(anchor.yaw());
+        var rightX = -Math.cos(yaw);
+        var rightZ = -Math.sin(yaw);
+        parent.children.sort(Comparator
+            .comparingDouble((Node child) -> {
+                var position = positions.get(child.normalizedName);
+                return (position.x() - anchor.x()) * rightX + (position.z() - anchor.z()) * rightZ;
+            }).thenComparing(NODE_ORDER));
     }
 
     private static void layoutChildren(Node parent, FormationShape shape) {
