@@ -76,6 +76,8 @@ jobs:
       - name: Build SoulFire mod into the local Maven repository
         id: upstream
         working-directory: .ci/soulfire
+        env:
+          JAVA_TOOL_OPTIONS: -Djoml.nounsafe=true
         run: |
           set -o pipefail
           ./gradlew --no-daemon --max-workers=2 :mod:publishToMavenLocal --stacktrace --console=plain 2>&1 | tee "$RUNNER_TEMP/soulfire-build.log"
@@ -90,6 +92,8 @@ jobs:
 
       - name: Build and run tests
         id: build
+        env:
+          JAVA_TOOL_OPTIONS: -Djoml.nounsafe=true
         run: |
           set -o pipefail
           ./gradlew --no-daemon clean build --stacktrace --console=plain 2>&1 | tee "$RUNNER_TEMP/gradle-build.log"
@@ -98,6 +102,13 @@ jobs:
           test -f sf-elytra/build/libs/sf-elytra.jar
           test -f sf-swarm/build/libs/sf-swarm.jar
           test -f sf-ai-agent/build/libs/sf-ai-agent.jar
+
+      - name: Verify JOML Unsafe deprecation warning is absent
+        run: |
+          if rg -n 'sun\.misc\.Unsafe::objectFieldOffset' "$RUNNER_TEMP/soulfire-build.log" "$RUNNER_TEMP/gradle-build.log"; then
+            echo '::error::JOML still calls terminally deprecated sun.misc.Unsafe::objectFieldOffset.'
+            exit 1
+          fi
 
       - name: Report Gradle failure details
         if: failure() && (steps.upstream.outcome == 'failure' || steps.build.outcome == 'failure')

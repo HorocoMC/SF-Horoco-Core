@@ -163,19 +163,23 @@ subprojects {
         options.compilerArgs.addAll(['-parameters', '-Xlint:deprecation', '-Xlint:unchecked'])
     }
 
+    def resourceVersion = project.version.toString()
+    def resourceDescription = project.description ?: ''
     tasks.named('processResources') {
-        inputs.property('version', project.version.toString())
-        inputs.property('description', project.description ?: '')
+        inputs.property('version', resourceVersion)
+        inputs.property('description', resourceDescription)
         filesMatching('fabric.mod.json') {
             expand(
-                version: project.version.toString(),
-                description: project.description ?: ''
+                version: resourceVersion,
+                description: resourceDescription
             )
         }
     }
 
     tasks.withType(Test).configureEach {
         useJUnitPlatform()
+        // JOML 1.10.9 can fall back to terminally deprecated sun.misc.Unsafe on Java 25.
+        systemProperty 'joml.nounsafe', 'true'
     }
 
     // Loom's no-remap plugin produces the installable, named-namespace JAR via the standard Java task.

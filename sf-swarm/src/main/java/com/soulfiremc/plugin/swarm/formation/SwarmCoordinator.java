@@ -582,7 +582,7 @@ public final class SwarmCoordinator {
         BlockPos.MutableBlockPos probe = state.terrainProbeScratch();
 
         probe.set(blockX, blockY, blockZ);
-        if (!level.hasChunkAt(probe)) {
+        if (!level.isLoaded(probe)) {
             return false;
         }
         var feet = level.getBlockState(probe);
@@ -591,7 +591,7 @@ public final class SwarmCoordinator {
         }
 
         probe.set(blockX, blockY + 1, blockZ);
-        if (!level.hasChunkAt(probe)) {
+        if (!level.isLoaded(probe)) {
             return false;
         }
         var head = level.getBlockState(probe);
@@ -600,7 +600,7 @@ public final class SwarmCoordinator {
         }
 
         probe.set(blockX, blockY - 1, blockZ);
-        if (!level.hasChunkAt(probe)) {
+        if (!level.isLoaded(probe)) {
             return false;
         }
         var support = level.getBlockState(probe);

@@ -554,7 +554,7 @@ public final class MovementHelper {
         var blacklisted = false;
         for (var height = 0; height < 2; height++) {
             probe.set(probeX, probeY + height, probeZ);
-            if (!level.hasChunkAt(probe)) {
+            if (!level.isLoaded(probe)) {
                 return 0;
             }
             if (engineering.isMiningTargetBlacklisted(probe, dimension, nowNanos)) {
@@ -604,7 +604,7 @@ public final class MovementHelper {
         var probe = state.blockPositionScratch();
         var engineering = state.engineeringState();
         probe.set(blockX, feetY, blockZ);
-        if (!level.hasChunkAt(probe) || engineering.isMiningTargetBlacklisted(probe, dimension, nowNanos)) {
+        if (!level.isLoaded(probe) || engineering.isMiningTargetBlacklisted(probe, dimension, nowNanos)) {
             return false;
         }
         BlockState feet = level.getBlockState(probe);
@@ -613,7 +613,7 @@ public final class MovementHelper {
         }
 
         probe.set(blockX, feetY + 1, blockZ);
-        if (!level.hasChunkAt(probe) || engineering.isMiningTargetBlacklisted(probe, dimension, nowNanos)) {
+        if (!level.isLoaded(probe) || engineering.isMiningTargetBlacklisted(probe, dimension, nowNanos)) {
             return false;
         }
         BlockState head = level.getBlockState(probe);
@@ -622,7 +622,7 @@ public final class MovementHelper {
         }
 
         probe.set(blockX, feetY - 1, blockZ);
-        if (!level.hasChunkAt(probe)) {
+        if (!level.isLoaded(probe)) {
             return false;
         }
         BlockState support = level.getBlockState(probe);
@@ -684,7 +684,7 @@ public final class MovementHelper {
         var probeY = (int) Math.floor(player.getY()) - 1;
         BlockPos.MutableBlockPos position = state.blockPositionScratch();
         position.set(probeX, probeY, probeZ);
-        if (!level.hasChunkAt(position)) {
+        if (!level.isLoaded(position)) {
             // An unloaded column is unknown, not a gap. Brake without caching or warning so a
             // newly loaded chunk can be re-probed immediately on a later tick.
             state.clearMovementHazardProbe();
@@ -705,7 +705,7 @@ public final class MovementHelper {
         var lava = false;
         for (var depth = 0; depth < HAZARD_DEPTH; depth++) {
             position.set(probeX, probeY - depth, probeZ);
-            if (!level.hasChunkAt(position)) {
+            if (!level.isLoaded(position)) {
                 // Do not collapse an incomplete support scan into the unsafe-gap result.
                 state.clearMovementHazardProbe();
                 state.markMovementHazard(false);

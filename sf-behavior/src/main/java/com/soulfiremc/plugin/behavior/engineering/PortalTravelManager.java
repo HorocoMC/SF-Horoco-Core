@@ -20,7 +20,7 @@ import java.util.Arrays;
 /**
  * Per-Bot, zero-transient-allocation portal follow state machine. A bounded primitive BFS only runs
  * when a dimension mismatch is known (or a recently observed leader vanished beside a portal); all
- * world reads are guarded by {@link Level#hasChunkAt(BlockPos)} so unloaded terrain is never treated
+ * world reads are guarded by {@link Level#isLoaded(BlockPos)} so unloaded terrain is never treated
  * as air. The static search buffers are serialized and reused across Bot ticks.
  */
 public final class PortalTravelManager {
@@ -282,7 +282,7 @@ public final class PortalTravelManager {
             MovementHelper.releasePortalMovement(context);
             return true;
         }
-        if (!level.hasChunkAt(portal)) {
+        if (!level.isLoaded(portal)) {
             // A portal target in an unloaded chunk is unknown; hold still until its chunk is present.
             MovementHelper.stopMovement(context, state);
             return true;
@@ -491,7 +491,7 @@ public final class PortalTravelManager {
             for (var y = minY; y <= maxY; y++) {
                 for (var z = minZ; z <= maxZ; z++) {
                     probe.set(x, y, z);
-                    if (!level.hasChunkAt(probe)) {
+                    if (!level.isLoaded(probe)) {
                         continue;
                     }
                     if (level.getBlockState(probe).is(portalBlock)) {
@@ -562,7 +562,7 @@ public final class PortalTravelManager {
                     && z >= -MAX_HORIZONTAL_COORDINATE && z <= MAX_HORIZONTAL_COORDINATE
                     && y >= MIN_SEARCH_Y && y <= MAX_SEARCH_Y) {
                     var probe = output.set(x, y, z);
-                    if (level.hasChunkAt(probe)) {
+                    if (level.isLoaded(probe)) {
                         BlockState blockState = level.getBlockState(probe);
                         if (isPortalBlock(blockState)) {
                             return true;
