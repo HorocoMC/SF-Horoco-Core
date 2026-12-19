@@ -36,7 +36,7 @@ public final class TerminalCommandBridge {
         if (event == null || event.commandManager() == null) {
             return;
         }
-        var dispatcher = event.commandManager().getDispatcher();
+        var dispatcher = event.commandManager().dispatcher();
         if (dispatcher.getRoot().getChild(ROOT_COMMAND) != null) {
             LOGGER.warn("Not registering '{}' terminal bridge because another command already owns that name", ROOT_COMMAND);
             return;
