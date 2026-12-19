@@ -178,6 +178,8 @@ subprojects {
 
     tasks.withType(Test).configureEach {
         useJUnitPlatform()
+        // JOML 1.10.9 can fall back to terminally deprecated sun.misc.Unsafe on Java 25.
+        systemProperty 'joml.nounsafe', 'true'
     }
 
     // Loom's no-remap plugin produces the installable, named-namespace JAR via the standard Java task.
