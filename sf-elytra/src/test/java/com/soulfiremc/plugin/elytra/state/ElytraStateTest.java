@@ -36,6 +36,23 @@ class ElytraStateTest {
     }
 
     @Test
+    void deferredRocketBoostCanBeCancelledWhenFoodTakesTheMainHand() {
+        var state = new ElytraState();
+        state.requestRocketBoost();
+        assertTrue(state.rocketBoostRequestPending());
+        assertTrue(state.consumeRocketBoostRequest());
+        assertFalse(state.consumeRocketBoostRequest());
+
+        state.requestRocketBoost();
+        state.setAutoRockets(false);
+        assertFalse(state.rocketBoostRequestPending());
+        state.setAutoRockets(true);
+        state.requestRocketBoost();
+        state.requestStop();
+        assertFalse(state.rocketBoostRequestPending());
+    }
+
+    @Test
     void cooldownsAndRocketRestoreMetadataCanBeRetried() {
         var state = new ElytraState();
         state.setRocketCooldownRemaining(3);

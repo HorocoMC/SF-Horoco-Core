@@ -7,14 +7,14 @@ import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.world.entity.player.Player;
 
 /** Cached same-world player lookup shared by follow, combat, and guard controllers. */
-final class BehaviorTargetFinder {
+public final class BehaviorTargetFinder {
     private static final int FULL_SCAN_INTERVAL_TICKS = 3;
 
     private BehaviorTargetFinder() {
     }
 
     /** Uses a cached UUID every tick and staggers fallback name scans across Bots. */
-    static Player find(BotContext context, BehaviorState state, LocalPlayer self, String targetName) {
+    public static Player find(BotContext context, BehaviorState state, LocalPlayer self, String targetName) {
         if (context == null || context.isClosed() || state == null || self == null
             || targetName == null || targetName.isBlank()) {
             return null;

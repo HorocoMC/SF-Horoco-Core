@@ -2,6 +2,7 @@ package com.soulfiremc.plugin.behavior.state;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.world.level.Level;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -83,6 +84,22 @@ class EngineeringStateTest {
         engineering.clearMiningTarget();
         assertEquals(EngineeringState.MiningPhase.IDLE, engineering.miningPhase());
         assertFalse(engineering.miningActive());
+    }
+
+    @Test
+    void miningBlacklistIsDimensionScopedAndExpiresAfterSixtySeconds() {
+        var engineering = new EngineeringState();
+        var position = new BlockPos(14, 64, -8);
+        var startNanos = 2_000_000_000L;
+
+        engineering.blacklistMiningTarget(position, Level.OVERWORLD, startNanos);
+
+        assertTrue(engineering.isMiningTargetBlacklisted(position, Level.OVERWORLD, startNanos));
+        assertFalse(engineering.isMiningTargetBlacklisted(position, Level.NETHER, startNanos));
+        assertTrue(engineering.isMiningTargetBlacklisted(position, Level.OVERWORLD,
+            startNanos + EngineeringState.MINING_BLACKLIST_DURATION_NANOS - 1L));
+        assertFalse(engineering.isMiningTargetBlacklisted(position, Level.OVERWORLD,
+            startNanos + EngineeringState.MINING_BLACKLIST_DURATION_NANOS));
     }
 
     @Test

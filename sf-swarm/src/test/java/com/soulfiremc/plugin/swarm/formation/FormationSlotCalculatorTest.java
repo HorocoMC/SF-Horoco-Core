@@ -64,6 +64,25 @@ class FormationSlotCalculatorTest {
     }
 
     @Test
+    void blockedEncirclementSlotsCanBeMappedAcrossTheOpenTargetHemisphere() {
+        var output = new FormationSlotCalculator.MutablePosition();
+        var ringSlot = FormationSlotCalculator.calculateEncirclementPosition(
+            10.0D, 64.0D, -4.0D, 0, 4, 3.0D, output);
+        assertSame(output, ringSlot);
+        assertEquals(13.0D, output.x(), EPSILON);
+        assertEquals(64.0D, output.y(), EPSILON);
+        assertEquals(-4.0D, output.z(), EPSILON);
+
+        for (var slot = 0; slot < 4; slot++) {
+            FormationSlotCalculator.calculateOpenHemispherePosition(
+                10.0D, 64.0D, -4.0D, 1.0D, 0.0D, slot, 4, 3.0D, output);
+            assertTrue(output.x() > 10.0D);
+            assertEquals(64.0D, output.y(), EPSILON);
+            assertTrue(Math.hypot(output.x() - 10.0D, output.z() + 4.0D) <= 3.0D + EPSILON);
+        }
+    }
+
+    @Test
     void widerGroupsReceiveMoreLateralCapacityAndCollisionSpacing() {
         assertEquals(1, FormationSlotCalculator.adaptiveWingWidth(FormationShape.COLUMN, 20));
         assertEquals(20, FormationSlotCalculator.adaptiveWingWidth(FormationShape.LINE, 20));

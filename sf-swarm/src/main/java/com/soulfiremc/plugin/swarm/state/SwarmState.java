@@ -1,10 +1,12 @@
 package com.soulfiremc.plugin.swarm.state;
 
 import com.soulfiremc.plugin.swarm.formation.FormationSlotCalculator;
+import com.soulfiremc.plugin.swarm.formation.PortalTransitQueue;
 import com.soulfiremc.plugin.swarm.formation.SwarmCollisionAvoidance;
 import com.soulfiremc.plugin.swarm.formation.SwarmRosterAllocator;
 import com.soulfiremc.plugin.swarm.formation.SwarmTreeCompiler;
 import com.soulfiremc.sfcore.api.context.DisposableAttachment;
+import net.minecraft.core.BlockPos;
 
 import java.util.Objects;
 import java.util.UUID;
@@ -32,7 +34,10 @@ public final class SwarmState implements DisposableAttachment {
     private volatile UUID parentPlayerUuid;
     private volatile long nextParentLookupTick;
     private volatile String swarmChargeTarget;
+    private volatile PortalTransitQueue.Session portalTransitSession;
     private volatile boolean charging;
+    private volatile int chargeSlotIndex;
+    private volatile int chargeSlotCount = 1;
     private volatile boolean hasAnchor;
     private volatile double anchorX;
     private volatile double anchorY;
@@ -54,6 +59,7 @@ public final class SwarmState implements DisposableAttachment {
 
     private final FormationSlotCalculator.MutableOffset offsetScratch = new FormationSlotCalculator.MutableOffset();
     private final FormationSlotCalculator.MutablePosition positionScratch = new FormationSlotCalculator.MutablePosition();
+    private final BlockPos.MutableBlockPos terrainProbeScratch = new BlockPos.MutableBlockPos();
     private final SwarmCollisionAvoidance.MutableOffset collisionAvoidanceScratch =
         new SwarmCollisionAvoidance.MutableOffset();
 
@@ -129,8 +135,30 @@ public final class SwarmState implements DisposableAttachment {
         return charging;
     }
 
+    public PortalTransitQueue.Session portalTransitSession() {
+        return portalTransitSession;
+    }
+
+    public synchronized void setPortalTransitSession(PortalTransitQueue.Session session) {
+        if (!disposed) {
+            portalTransitSession = session;
+        }
+    }
+
+    public synchronized void clearPortalTransitSession() {
+        portalTransitSession = null;
+    }
+
     public String swarmChargeTarget() {
         return swarmChargeTarget;
+    }
+
+    public int chargeSlotIndex() {
+        return chargeSlotIndex;
+    }
+
+    public int chargeSlotCount() {
+        return chargeSlotCount;
     }
 
     /** Slot index in the general formation for a general or in its squad for a soldier. */
@@ -228,6 +256,11 @@ public final class SwarmState implements DisposableAttachment {
         return positionScratch;
     }
 
+    /** Reusable, Bot-owned terrain probe; call only from this Bot's serialized tick. */
+    public BlockPos.MutableBlockPos terrainProbeScratch() {
+        return terrainProbeScratch;
+    }
+
     /** Reusable, Bot-owned lateral collision output; call only from this Bot's serialized tick. */
     public SwarmCollisionAvoidance.MutableOffset collisionAvoidanceScratch() {
         return collisionAvoidanceScratch;
@@ -322,6 +355,7 @@ public final class SwarmState implements DisposableAttachment {
         subtreeDepth = 0.0D;
         parentPlayerUuid = null;
         nextParentLookupTick = 0L;
+        portalTransitSession = null;
         hasAnchor = false;
         hasTarget = false;
         targetLostTicks = 0;
@@ -371,6 +405,7 @@ public final class SwarmState implements DisposableAttachment {
         subtreeDepth = member.subtreeDepth();
         parentPlayerUuid = null;
         nextParentLookupTick = 0L;
+        portalTransitSession = null;
         hasAnchor = false;
         hasTarget = false;
         targetLostTicks = 0;
@@ -396,6 +431,8 @@ public final class SwarmState implements DisposableAttachment {
         treeGeneration = generation;
         swarmChargeTarget = null;
         charging = false;
+        chargeSlotIndex = 0;
+        chargeSlotCount = 1;
         movementActive = false;
         offsetRight = 0.0D;
         offsetBack = 0.0D;
@@ -403,6 +440,7 @@ public final class SwarmState implements DisposableAttachment {
         subtreeDepth = 0.0D;
         parentPlayerUuid = null;
         nextParentLookupTick = 0L;
+        portalTransitSession = null;
         hasAnchor = false;
         hasTarget = false;
         targetLostTicks = 0;
@@ -430,6 +468,13 @@ public final class SwarmState implements DisposableAttachment {
     }
 
     public synchronized void startSwarmCharge(String targetName) {
+        var count = Math.max(1, squadSize);
+        var index = slotIndex < 0 ? 0 : Math.min(slotIndex, count - 1);
+        startSwarmCharge(targetName, index, count);
+    }
+
+    /** Starts a swarm-owned attack and stores its stable ring slot for target encirclement. */
+    public synchronized void startSwarmCharge(String targetName, int slotIndex, int memberCount) {
         if (disposed) {
             return;
         }
@@ -437,8 +482,14 @@ public final class SwarmState implements DisposableAttachment {
         if (checked.isEmpty()) {
             throw new IllegalArgumentException("targetName must not be blank");
         }
+        if (memberCount < 1 || slotIndex < 0 || slotIndex >= memberCount) {
+            throw new IllegalArgumentException("charge slot must identify a member in a non-empty group");
+        }
         swarmChargeTarget = checked;
         charging = true;
+        chargeSlotIndex = slotIndex;
+        chargeSlotCount = memberCount;
+        targetLostTicks = 0;
         resetCollisionAvoidance();
     }
 
@@ -449,6 +500,9 @@ public final class SwarmState implements DisposableAttachment {
         }
         charging = false;
         swarmChargeTarget = null;
+        chargeSlotIndex = 0;
+        chargeSlotCount = 1;
+        targetLostTicks = 0;
         return true;
     }
 
@@ -544,12 +598,16 @@ public final class SwarmState implements DisposableAttachment {
         parentPlayerUuid = null;
         nextParentLookupTick = 0L;
         swarmChargeTarget = null;
+        portalTransitSession = null;
         charging = false;
+        chargeSlotIndex = 0;
+        chargeSlotCount = 1;
         hasAnchor = false;
         hasTarget = false;
         targetLostTicks = 0;
         movementActive = false;
         resetCollisionAvoidance();
+        terrainProbeScratch.set(0, 0, 0);
         dimensionIdentity = null;
         dimensionName = null;
         botName = null;

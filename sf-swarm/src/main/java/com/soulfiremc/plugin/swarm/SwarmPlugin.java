@@ -110,6 +110,7 @@ public final class SwarmPlugin extends ExternalPlugin {
         }
         SwarmCoordinator.stopSwarmCommand(context, swarmState);
         SwarmCoordinator.releaseFormation(context, swarmState);
+        SwarmCoordinator.releasePortalControl(context);
         context.removeAttachment(SwarmState.class);
     }
 }

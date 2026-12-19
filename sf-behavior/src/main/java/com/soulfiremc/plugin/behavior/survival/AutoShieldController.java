@@ -57,6 +57,8 @@ public final class AutoShieldController {
         if (state.isEatingNow() || state.isEatingSwapPending() || state.isEatingRestorePending()
             || state.isOffhandSwapPending()
             || !player.getOffhandItem().is(Items.SHIELD)
+            || !EquipmentDurability.meetsMinimum(
+                player.getOffhandItem(), EquipmentDurability.MIN_SHIELD_REMAINING_DURABILITY)
             || player.getCooldowns().isOnCooldown(player.getOffhandItem())) {
             stopBlocking(context, state, player);
             return false;

@@ -74,9 +74,17 @@ public final class BridgingHelper {
         var floorY = floor(playerY);
         var floorZ = floor(playerZ);
         var support = engineering.supportScratch().set(floorX, floorY - 1, floorZ);
-        if (!level.hasChunkAt(support)
-            || !SafeBlockPolicy.hasSolidCollision(level.getBlockState(support), level, support)) {
-            return cancelPendingAndHoldAtEdge(context, engineering, player);
+        if (!level.hasChunkAt(support)) {
+            cancel(context, engineering, player);
+            holdAtEdge(context);
+            warnOnce(context, engineering, "Bridge paused: the support chunk is not loaded; waiting before probing the edge.");
+            return true;
+        }
+        if (!SafeBlockPolicy.hasSolidCollision(level.getBlockState(support), level, support)) {
+            cancel(context, engineering, player);
+            holdAtEdge(context);
+            warnOnce(context, engineering, "Bridge paused: the block underfoot is not safe support.");
+            return true;
         }
 
         var targetX = floorX + direction.getStepX();
@@ -90,7 +98,9 @@ public final class BridgingHelper {
                 context, engineering, player, level, target, targetX, targetY, targetZ, currentTick);
         }
         if (!level.hasChunkAt(target)) {
-            return false;
+            holdAtEdge(context);
+            warnOnce(context, engineering, "Bridge paused: the target chunk is not loaded; waiting before placement.");
+            return true;
         }
 
         BlockState targetState = level.getBlockState(target);

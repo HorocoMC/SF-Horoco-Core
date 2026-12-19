@@ -2,6 +2,7 @@ package com.soulfiremc.plugin.swarm.state;
 
 import com.soulfiremc.plugin.swarm.api.SwarmStatusSnapshot;
 import com.soulfiremc.plugin.swarm.api.SwarmTreeSnapshot;
+import com.soulfiremc.plugin.swarm.formation.PortalTransitQueue;
 import com.soulfiremc.plugin.swarm.formation.SwarmCollisionAvoidance;
 import com.soulfiremc.plugin.swarm.formation.SwarmRosterAllocator;
 import com.soulfiremc.plugin.swarm.formation.SwarmTreeCompiler;
@@ -247,6 +248,7 @@ public final class SwarmGlobalConfig {
         botPositions.clear();
         commanderPosition = null;
         compiledTree = emptyTree();
+        PortalTransitQueue.clearAll();
     }
 
     /** Backwards-compatible compact settings view. */
@@ -415,6 +417,22 @@ public final class SwarmGlobalConfig {
         }
         var botPosition = botPositions.get(key);
         return isUsable(botPosition, worldKey, nowNanos) ? botPosition : null;
+    }
+
+    /** Returns a fresh parent/commander position even when it was last observed in another dimension. */
+    public PositionSnapshot latestPositionForNormalizedKey(String normalizedAccountName, long nowNanos) {
+        if (normalizedAccountName == null || normalizedAccountName.isBlank()) {
+            return null;
+        }
+        var current = configuration;
+        if (current.active() && normalizedAccountName.equals(commanderKey)) {
+            var snapshot = commanderPosition;
+            if (isFresh(snapshot, nowNanos)) {
+                return snapshot;
+            }
+        }
+        var snapshot = botPositions.get(normalizedAccountName);
+        return isFresh(snapshot, nowNanos) ? snapshot : null;
     }
 
     /**

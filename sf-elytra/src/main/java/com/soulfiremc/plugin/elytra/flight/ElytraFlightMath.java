@@ -11,6 +11,8 @@ public final class ElytraFlightMath {
     public static final float MAX_CLIMB_PITCH = -35.0F;
     public static final float MAX_DIVE_PITCH = 25.0F;
     public static final float MIN_FLARE_PITCH = -6.0F;
+    public static final float MIN_EATING_PITCH = -5.0F;
+    public static final float MAX_EATING_PITCH = 0.0F;
     public static final double ROCKET_SPEED_TRIGGER_SQUARED = 49.0D;
     public static final double MIN_ROCKET_DISTANCE_SQUARED = 32.0D * 32.0D;
 
@@ -31,13 +33,30 @@ public final class ElytraFlightMath {
         boolean landingFlare,
         RotationAngles.Mutable output
     ) {
+        return limitRotation(currentYaw, currentPitch, requestedYaw, requestedPitch,
+            landingFlare, false, output);
+    }
+
+    /** Applies cruise limits or an eating-safe pitch band while preserving bounded angular updates. */
+    public static RotationAngles.Mutable limitRotation(
+        float currentYaw,
+        float currentPitch,
+        float requestedYaw,
+        float requestedPitch,
+        boolean landingFlare,
+        boolean stabilizeDuringEating,
+        RotationAngles.Mutable output
+    ) {
         if (output == null) {
             throw new NullPointerException("output must not be null");
         }
         if (!Float.isFinite(currentYaw) || !Float.isFinite(currentPitch)
             || !Float.isFinite(requestedYaw) || !Float.isFinite(requestedPitch)) {
-            output.set(Float.isFinite(currentYaw) ? currentYaw : 0.0F,
-                LookAtCalculator.clampPitch(Float.isFinite(currentPitch) ? currentPitch : 0.0F));
+            var fallbackPitch = LookAtCalculator.clampPitch(Float.isFinite(currentPitch) ? currentPitch : 0.0F);
+            if (stabilizeDuringEating) {
+                fallbackPitch = clamp(fallbackPitch, MIN_EATING_PITCH, MAX_EATING_PITCH);
+            }
+            output.set(Float.isFinite(currentYaw) ? currentYaw : 0.0F, fallbackPitch);
             return output;
         }
 
@@ -45,6 +64,17 @@ public final class ElytraFlightMath {
         var yawDelta = clamp(Mth.wrapDegrees(Mth.wrapDegrees(requestedYaw) - safeYaw),
             -MAX_YAW_CHANGE_PER_TICK, MAX_YAW_CHANGE_PER_TICK);
         var pitchTarget = clamp(requestedPitch, MAX_CLIMB_PITCH, MAX_DIVE_PITCH);
+        if (stabilizeDuringEating) {
+            pitchTarget = clamp(requestedPitch, MIN_EATING_PITCH, MAX_EATING_PITCH);
+            // Keep the entire output inside the safe band even when eating begins from a steep dive.
+            var currentEatingPitch = clamp(LookAtCalculator.clampPitch(currentPitch),
+                MIN_EATING_PITCH, MAX_EATING_PITCH);
+            var pitchDelta = clamp(pitchTarget - currentEatingPitch,
+                -MAX_PITCH_CHANGE_PER_TICK, MAX_PITCH_CHANGE_PER_TICK);
+            output.set(Mth.wrapDegrees(safeYaw + yawDelta),
+                clamp(currentEatingPitch + pitchDelta, MIN_EATING_PITCH, MAX_EATING_PITCH));
+            return output;
+        }
         if (landingFlare) {
             // Negative Minecraft pitch points upward; the flare always keeps a small nose-up bias.
             pitchTarget = Math.min(pitchTarget, MIN_FLARE_PITCH);

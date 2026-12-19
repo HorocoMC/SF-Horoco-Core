@@ -20,6 +20,7 @@ public final class ElytraState implements DisposableAttachment {
     private volatile boolean autoRockets = true;
     private volatile int rocketCooldownTicks = 20;
     private volatile int rocketCooldownRemaining;
+    private volatile boolean rocketBoostRequestPending;
     private volatile int minimumElytraDurability = 80;
     private volatile double rescueAltitude = 128.0D;
     private volatile float rescueFallDistance = 8.0F;
@@ -107,6 +108,10 @@ public final class ElytraState implements DisposableAttachment {
 
     public int rocketCooldownRemaining() {
         return rocketCooldownRemaining;
+    }
+
+    public boolean rocketBoostRequestPending() {
+        return rocketBoostRequestPending;
     }
 
     public int minimumElytraDurability() {
@@ -212,6 +217,7 @@ public final class ElytraState implements DisposableAttachment {
         targetZ = z;
         targetLostTicks = 0;
         landingFlareActive = false;
+        rocketBoostRequestPending = false;
         obstacleAvoidanceTicks = 0;
         obstacleScanCooldownTicks = 0;
         mode = FlightMode.TO;
@@ -231,6 +237,7 @@ public final class ElytraState implements DisposableAttachment {
         stopDistance = distance;
         targetLostTicks = 0;
         landingFlareActive = false;
+        rocketBoostRequestPending = false;
         obstacleAvoidanceTicks = 0;
         obstacleScanCooldownTicks = 0;
         mode = FlightMode.FOLLOW;
@@ -247,6 +254,7 @@ public final class ElytraState implements DisposableAttachment {
         resetTargetPlayerLookup();
         targetLostTicks = 0;
         landingFlareActive = false;
+        rocketBoostRequestPending = false;
         obstacleAvoidanceTicks = 0;
         needsInputReset = true;
     }
@@ -254,6 +262,9 @@ public final class ElytraState implements DisposableAttachment {
     public synchronized void setAutoRockets(boolean enabled) {
         ensureActive();
         autoRockets = enabled;
+        if (!enabled) {
+            rocketBoostRequestPending = false;
+        }
     }
 
     public synchronized void setRocketCooldownTicks(int ticks) {
@@ -319,6 +330,7 @@ public final class ElytraState implements DisposableAttachment {
             return false;
         }
         landingFlareActive = true;
+        rocketBoostRequestPending = false;
         return true;
     }
 
@@ -333,6 +345,26 @@ public final class ElytraState implements DisposableAttachment {
 
     public synchronized void setRocketCooldownRemaining(int ticks) {
         rocketCooldownRemaining = Math.max(0, ticks);
+    }
+
+    /** Marks a boost request for the next tick so newly started food use can preempt propulsion. */
+    public synchronized void requestRocketBoost() {
+        if (!disposed) {
+            rocketBoostRequestPending = true;
+        }
+    }
+
+    /** Consumes one deferred boost request before the controller attempts to use a firework. */
+    public synchronized boolean consumeRocketBoostRequest() {
+        if (!rocketBoostRequestPending) {
+            return false;
+        }
+        rocketBoostRequestPending = false;
+        return true;
+    }
+
+    public synchronized void clearRocketBoostRequest() {
+        rocketBoostRequestPending = false;
     }
 
     public synchronized boolean markRocketInventoryOperationPending() {
@@ -438,6 +470,9 @@ public final class ElytraState implements DisposableAttachment {
 
     public synchronized void setRescueActive(boolean active) {
         rescueActive = active;
+        if (!active) {
+            rocketBoostRequestPending = false;
+        }
     }
 
     public synchronized boolean markNoElytraWarningShown() {
@@ -463,6 +498,7 @@ public final class ElytraState implements DisposableAttachment {
         resetTargetPlayerLookup();
         targetLostTicks = 0;
         rocketCooldownRemaining = 0;
+        rocketBoostRequestPending = false;
         takeoffRetryTicks = 0;
         rescueActive = false;
         landingFlareActive = false;

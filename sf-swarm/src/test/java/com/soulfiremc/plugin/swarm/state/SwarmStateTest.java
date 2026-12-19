@@ -67,6 +67,22 @@ class SwarmStateTest {
     }
 
     @Test
+    void chargeStoresStableEncirclementSlotsAndRejectsInvalidAssignments() {
+        var state = new SwarmState();
+        state.startSwarmCharge("Target", 3, 8);
+
+        assertTrue(state.isCharging());
+        assertEquals(3, state.chargeSlotIndex());
+        assertEquals(8, state.chargeSlotCount());
+        state.takeSwarmCharge();
+        assertEquals(0, state.chargeSlotIndex());
+        assertEquals(1, state.chargeSlotCount());
+
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
+            () -> state.startSwarmCharge("Target", 8, 8));
+    }
+
+    @Test
     void collisionAvoidanceOffsetsSmoothAndDecayBackTowardTheCompiledSlot() {
         var state = new SwarmState();
         state.collisionAvoidanceScratch().set(0.6D, 0.0D);

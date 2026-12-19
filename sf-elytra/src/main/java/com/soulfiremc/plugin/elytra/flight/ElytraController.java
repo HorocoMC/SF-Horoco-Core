@@ -70,7 +70,9 @@ public final class ElytraController {
         double targetZ;
         if (state.mode() == ElytraState.FlightMode.FOLLOW) {
             Player target = findFollowTarget(context, state, player);
-            if (target == null || target == player) {
+            if (target == null || target == player || target.level() != player.level()
+                || target.isRemoved() || !target.isAlive()) {
+                state.clearRocketBoostRequest();
                 clearOwnedFlightControls(context);
                 if (state.incrementTargetLostTicks() >= MAX_TARGET_LOST_TICKS) {
                     state.requestStop();
@@ -131,6 +133,7 @@ public final class ElytraController {
         }
 
         if (!ensureElytraEquipped(context, state, player, ActionPriority.ELYTRA_FLIGHT, FLIGHT_OWNER, false)) {
+            state.clearRocketBoostRequest();
             clearOwnedFlightControls(context);
             if (state.elytraInventoryOperationPending() || foodActionOwnsMainHand(context)) {
                 return;
@@ -154,16 +157,17 @@ public final class ElytraController {
             player.onGround());
 
         if (player.isPassenger()) {
+            state.clearRocketBoostRequest();
             return;
         }
         if (!player.isFallFlying() && !player.onGround()) {
+            state.clearRocketBoostRequest();
             tryStartFallFlying(context, state, player, ActionPriority.ELYTRA_FLIGHT, FLIGHT_OWNER);
             return;
         }
-        if (player.isFallFlying() && state.autoRockets() && !landingApproach
-            && !state.landingFlareActive() && shouldBoost(state, player, distanceSquared)) {
-            useRocket(context, state, player, ActionPriority.ELYTRA_FLIGHT, FLIGHT_OWNER);
-        }
+        var boostRequested = player.isFallFlying() && state.autoRockets() && !landingApproach
+            && !state.landingFlareActive() && shouldBoost(state, player, distanceSquared);
+        tickRocketBoost(context, state, player, ActionPriority.ELYTRA_FLIGHT, FLIGHT_OWNER, boostRequested);
     }
 
     /** Stops flight steering and restores saved equipment immediately only when grounded. */
@@ -238,17 +242,18 @@ public final class ElytraController {
             ActionPriority.CRITICAL_SURVIVAL, RESCUE_OWNER, false);
 
         if (player.isPassenger()) {
+            state.clearRocketBoostRequest();
             return;
         }
         if (!player.isFallFlying()) {
+            state.clearRocketBoostRequest();
             if (!player.onGround()) {
                 tryStartFallFlying(context, state, player, ActionPriority.CRITICAL_SURVIVAL, RESCUE_OWNER);
             }
             return;
         }
-        if (state.rocketCooldownRemaining() == 0) {
-            useRocket(context, state, player, ActionPriority.CRITICAL_SURVIVAL, RESCUE_OWNER);
-        }
+        tickRocketBoost(context, state, player, ActionPriority.CRITICAL_SURVIVAL, RESCUE_OWNER,
+            state.rocketCooldownRemaining() == 0);
     }
 
     private static boolean ensureElytraEquipped(
@@ -260,9 +265,7 @@ public final class ElytraController {
         boolean emergency
     ) {
         var chest = player.getItemBySlot(EquipmentSlot.CHEST);
-        var chestDurability = remainingDurability(chest);
-        if (chest.is(Items.ELYTRA)
-            && (chestDurability >= state.minimumElytraDurability() || (emergency && chestDurability > 1))) {
+        if (hasSufficientElytraDurability(chest, state.minimumElytraDurability())) {
             state.clearNoElytraWarning();
             return true;
         }
@@ -272,9 +275,6 @@ public final class ElytraController {
         }
 
         var sourceInventoryIndex = findBestElytra(player, state.minimumElytraDurability());
-        if (sourceInventoryIndex < 0 && emergency) {
-            sourceInventoryIndex = findBestElytra(player, 2);
-        }
         if (sourceInventoryIndex < 0) {
             return false;
         }
@@ -300,8 +300,7 @@ public final class ElytraController {
 
         var expectedElytra = player.inventoryMenu.getSlot(sourceMenuSlot).getItem().copy();
         var originalChest = player.inventoryMenu.getSlot(CHEST_MENU_SLOT).getItem().copy();
-        if (!expectedElytra.is(Items.ELYTRA)
-            || remainingDurability(expectedElytra) < (emergency ? 2 : state.minimumElytraDurability())) {
+        if (!hasSufficientElytraDurability(expectedElytra, state.minimumElytraDurability())) {
             state.setElytraInventoryOperationPending(false);
             return false;
         }
@@ -370,6 +369,12 @@ public final class ElytraController {
             return 0;
         }
         return Math.max(0, stack.getMaxDamage() - stack.getDamageValue());
+    }
+
+    static boolean hasSufficientElytraDurability(ItemStack stack, int minimumRemainingDurability) {
+        return stack != null && stack.is(Items.ELYTRA)
+            && minimumRemainingDurability >= 1
+            && remainingDurability(stack) >= minimumRemainingDurability;
     }
 
     private static void applyFlightControls(
@@ -456,6 +461,7 @@ public final class ElytraController {
             scratch.yaw(),
             scratch.pitch(),
             state.landingFlareActive() && player.isFallFlying(),
+            foodActionOwnsMainHand(context),
             scratch);
         player.setYRot(scratch.yaw());
         player.setXRot(scratch.pitch());
@@ -503,6 +509,26 @@ public final class ElytraController {
         var velocity = player.getDeltaMovement();
         return velocity != null && ElytraFlightMath.shouldBoost(
             state.rocketCooldownRemaining(), velocity.lengthSqr(), distanceSquared);
+    }
+
+    /** Defers propulsion by one tick so AutoEat can claim the shared main-hand action first. */
+    private static void tickRocketBoost(
+        BotContext context,
+        ElytraState state,
+        LocalPlayer player,
+        ActionPriority priority,
+        String ownerId,
+        boolean boostRequested
+    ) {
+        if (!boostRequested || player == null || !player.isFallFlying() || foodActionOwnsMainHand(context)) {
+            state.clearRocketBoostRequest();
+            return;
+        }
+        if (!state.consumeRocketBoostRequest()) {
+            state.requestRocketBoost();
+            return;
+        }
+        useRocket(context, state, player, priority, ownerId);
     }
 
     private static boolean useRocket(
@@ -662,7 +688,8 @@ public final class ElytraController {
             distanceSquared = player.distanceToSqr(state.targetX(), state.targetY(), state.targetZ());
         } else {
             Player target = findFollowTarget(context, state, player);
-            if (target == null || target == player) {
+            if (target == null || target == player || target.level() != player.level()
+                || target.isRemoved() || !target.isAlive()) {
                 return false;
             }
             var dx = target.getX() - player.getX();

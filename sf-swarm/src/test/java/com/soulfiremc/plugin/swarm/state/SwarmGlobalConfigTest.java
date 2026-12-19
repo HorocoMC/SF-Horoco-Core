@@ -72,6 +72,23 @@ class SwarmGlobalConfigTest {
     }
 
     @Test
+    void latestPositionRetainsTheFreshParentDimensionForPortalTransitDetection() {
+        config.start("Commander", FormationShape.SQUARE, 1);
+        config.observeBotPosition("Leader", 2.0D, 68.0D, 4.0D, 0.0F,
+            "minecraft:overworld", 100L);
+        assertEquals("minecraft:overworld",
+            config.latestPositionForNormalizedKey("leader", 100L).worldKey());
+
+        config.observeBotPosition("Leader", 8.0D, 70.0D, -2.0D, 90.0F,
+            "minecraft:the_nether", 200L);
+        assertNull(config.positionForNormalizedKey("leader", "minecraft:overworld", 200L));
+        var remote = config.latestPositionForNormalizedKey("leader", 200L);
+        assertNotNull(remote);
+        assertEquals("minecraft:the_nether", remote.worldKey());
+        assertNull(config.latestPositionForNormalizedKey("leader", 5_000_000_201L));
+    }
+
+    @Test
     void stationaryLookAndTacticalRetreatKeepTheFormationHeadingLocked() {
         config.start("Commander", FormationShape.SQUARE, 1);
         assertEquals(0.0F, config.updateCommanderFormationYaw(

@@ -31,6 +31,24 @@ class ElytraFlightMathTest {
     }
 
     @Test
+    void eatingKeepsPitchInsideTheNarrowGlideBand() {
+        var output = new RotationAngles.Mutable();
+        ElytraFlightMath.limitRotation(30.0F, -30.0F, 45.0F, -40.0F, false, true, output);
+        assertEquals(ElytraFlightMath.MIN_EATING_PITCH, output.pitch(), 1.0E-4F);
+        assertTrue(output.pitch() >= ElytraFlightMath.MIN_EATING_PITCH);
+        assertTrue(output.pitch() <= ElytraFlightMath.MAX_EATING_PITCH);
+
+        ElytraFlightMath.limitRotation(-20.0F, 12.0F, -35.0F, 22.0F, true, true, output);
+        assertEquals(ElytraFlightMath.MAX_EATING_PITCH, output.pitch(), 1.0E-4F);
+        assertTrue(output.pitch() >= ElytraFlightMath.MIN_EATING_PITCH);
+        assertTrue(output.pitch() <= ElytraFlightMath.MAX_EATING_PITCH);
+
+        ElytraFlightMath.limitRotation(0.0F, -4.0F, 0.0F, -30.0F, false, true, output);
+        assertEquals(-5.0F, output.pitch(), 1.0E-4F);
+        assertEquals(1.0F, Math.abs(output.pitch() + 4.0F), 1.0E-4F);
+    }
+
+    @Test
     void rocketsAreSkippedWhenCurrentSpeedIsAdequateOrDestinationIsNear() {
         assertTrue(ElytraFlightMath.shouldBoost(0, 9.0D, 1_100.0D));
         assertTrue(ElytraFlightMath.shouldBoost(0, 20.0D, 1_100.0D));

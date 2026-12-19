@@ -14,13 +14,13 @@ public final class BehaviorConfigCommand extends BehaviorCommand {
 
     @Override
     public String getDescription() {
-        return "Configure tactics: #bconfig <crit|totem|eat> <on|off>, or set lowhp/return health thresholds.";
+        return "Configure tactics: #bconfig <crit|totem|eat|portal> <on|off>, or set lowhp/return health thresholds.";
     }
 
     @Override
     protected void execute(BotContext context, List<String> args) {
         if (args.size() != 2) {
-            reply(context, "Usage: #bconfig <crit|totem|eat> <on|off> | <lowhp|return> <health>");
+            reply(context, "Usage: #bconfig <crit|totem|eat|portal> <on|off> | <lowhp|return> <health>");
             return;
         }
         var setting = args.get(0).toLowerCase(Locale.ROOT);
@@ -43,8 +43,9 @@ public final class BehaviorConfigCommand extends BehaviorCommand {
             case "crit" -> state.setAutoCriticals(enabled);
             case "totem" -> state.setAutoTotem(enabled);
             case "eat" -> state.setAutoEat(enabled);
+            case "portal" -> state.setPortalTravelEnabled(enabled);
             default -> {
-                reply(context, "Setting must be crit, totem, eat, lowhp, or return.");
+                reply(context, "Setting must be crit, totem, eat, portal, lowhp, or return.");
                 return;
             }
         }
