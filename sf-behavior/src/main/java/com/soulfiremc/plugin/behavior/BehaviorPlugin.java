@@ -19,6 +19,7 @@ import com.soulfiremc.plugin.behavior.controller.MovementHelper;
 import com.soulfiremc.plugin.behavior.engineering.BridgingHelper;
 import com.soulfiremc.plugin.behavior.engineering.ObstacleClearer;
 import com.soulfiremc.plugin.behavior.engineering.PortalTravelManager;
+import com.soulfiremc.plugin.behavior.state.BehaviorMode;
 import com.soulfiremc.plugin.behavior.state.BehaviorState;
 import com.soulfiremc.plugin.behavior.survival.AutoEatController;
 import com.soulfiremc.plugin.behavior.survival.AutoShieldController;
