@@ -53,6 +53,8 @@ public final class SwarmCommand implements TypedSubCommand {
             case "assign" -> assign(context, args);
             case "attack" -> attack(context, args);
             case "charge" -> charge(context, args);
+            case "surround" -> surround(context, args);
+            case "unit" -> unit(context, args);
             case "reform" -> reform(context, args);
             case "lock" -> lock(context, args);
             case "unlock" -> unlock(context, args);
@@ -222,6 +224,45 @@ public final class SwarmCommand implements TypedSubCommand {
         }
     }
 
+    private static void surround(BotContext context, List<String> args) {
+        if (args.size() != 2 && args.size() != 3) {
+            reply(context, "Usage: #swarm surround <entity-name> [subtree-root]");
+            return;
+        }
+        var root = args.size() == 3 ? args.get(2) : defaultRoot(context);
+        try {
+            var queued = SwarmAPI.surroundSubtree(root, args.get(1));
+            reply(context, "Non-attacking surround queued for " + queued + " Bots under " + root + ".");
+        } catch (IllegalArgumentException | IllegalStateException invalid) {
+            reply(context, invalid.getMessage());
+        }
+    }
+
+    private static void unit(BotContext context, List<String> args) {
+        if (args.size() < 3 || args.size() > 4) {
+            reply(context, "Usage: #swarm unit <subtree-root> <reform|charge|surround> [target]");
+            return;
+        }
+        var root = args.get(1);
+        var action = args.get(2).toLowerCase(Locale.ROOT);
+        try {
+            final int queued;
+            if (action.equals("reform") && args.size() == 3) {
+                queued = SwarmAPI.reformSubtree(root);
+            } else if (action.equals("charge") && args.size() == 4) {
+                queued = SwarmAPI.chargeSubtree(root, args.get(3));
+            } else if (action.equals("surround") && args.size() == 4) {
+                queued = SwarmAPI.surroundSubtree(root, args.get(3));
+            } else {
+                reply(context, "Usage: #swarm unit <subtree-root> <reform|charge|surround> [target]");
+                return;
+            }
+            reply(context, "Unit " + action + " queued for " + queued + " Bots under " + root + ".");
+        } catch (IllegalArgumentException | IllegalStateException invalid) {
+            reply(context, invalid.getMessage());
+        }
+    }
+
     private static void reform(BotContext context, List<String> args) {
         if (args.size() != 1 && args.size() != 2) {
             reply(context, "Usage: #swarm reform [subtree-root]");
@@ -382,7 +423,7 @@ public final class SwarmCommand implements TypedSubCommand {
 
     private static String usage() {
         return "Usage: #swarm start <commander> [shape] [generals] | launch | tier <n> <title> <count|all|bot,...>"
-            + " | assign <bot> <parent|auto> | attack|charge <target> [root] | reform [root]"
-            + " | shape <shape> | lock | unlock | status | debug | stop";
+            + " | assign <bot> <parent|auto> | attack|charge|surround <target> [root] | reform [root]"
+            + " | unit <root> <reform|charge|surround> [target] | shape <shape> | lock | unlock | status | debug | stop";
     }
 }

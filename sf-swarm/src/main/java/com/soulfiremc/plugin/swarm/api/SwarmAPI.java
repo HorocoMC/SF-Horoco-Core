@@ -134,6 +134,45 @@ public final class SwarmAPI {
         return enqueueSelected(selected, action);
     }
 
+    /** Queue a non-attacking named-entity ring drill for the selected subtree. */
+    public static synchronized int surroundSubtree(String rootName, String targetName) {
+        requireCoreEnabled();
+        var checkedTarget = requireName(targetName, "target name");
+        var checkedRoot = requireName(rootName, "subtree root");
+        var tree = requireCurrentTree();
+        var rootKey = normalize(checkedRoot);
+        if (!rootKey.equals(tree.commanderKey()) && !tree.membersByNormalizedName().containsKey(rootKey)) {
+            throw new IllegalArgumentException("The subtree root must be the commander or an online assigned Bot.");
+        }
+        var selected = selectedSubtree(tree, rootKey);
+        if (selected.isEmpty()) {
+            throw new IllegalArgumentException("No online Bots are assigned below " + checkedRoot + ".");
+        }
+        var config = SwarmGlobalConfig.getInstance();
+        var session = config.formationSession();
+        Consumer<BotContext> action = context -> {
+            synchronized (SwarmAPI.class) {
+                if (!config.isActive() || config.formationSession() != session) {
+                    return;
+                }
+                var index = selected.indexOf(normalize(context.getBotName()));
+                if (index < 0) {
+                    return;
+                }
+                var state = getState(context);
+                SwarmCoordinator.stopSwarmCommand(context, state);
+                SwarmCoordinator.releaseFormation(context, state);
+                var behaviorState = BehaviorAPI.getState(context);
+                behaviorState.stopBehavior();
+                MovementHelper.clearInputIfOwned(context, behaviorState, ActionPriority.COMBAT_FOLLOW,
+                    "sf-behavior:movement");
+                state.beginFormationSession(session);
+                state.startSwarmSurround(checkedTarget, index, selected.size());
+            }
+        };
+        return enqueueSelected(selected, action);
+    }
+
     /** Stops current behavior in a subtree and lets its compiled formation take control again. */
     public static synchronized int reformSubtree(String rootName) {
         requireCoreEnabled();

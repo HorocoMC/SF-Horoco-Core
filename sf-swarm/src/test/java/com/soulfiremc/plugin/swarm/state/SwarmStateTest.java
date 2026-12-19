@@ -12,6 +12,25 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class SwarmStateTest {
     @Test
+    void surroundAndChargeTransitionsAreExplicitAndReformCanClearThem() {
+        var state = new SwarmState();
+        state.startSwarmSurround("Dummy", 1, 3);
+        assertTrue(state.isCharging());
+        assertTrue(state.isSurroundOnly());
+        assertEquals("Dummy", state.swarmChargeTarget());
+        assertEquals(1, state.chargeSlotIndex());
+        assertEquals(3, state.chargeSlotCount());
+        assertTrue(state.takeSwarmCharge());
+        assertFalse(state.isCharging());
+        assertFalse(state.isSurroundOnly());
+        state.startSwarmCharge("Player", 0, 1);
+        assertTrue(state.isCharging());
+        assertFalse(state.isSurroundOnly());
+        state.dispose();
+        assertFalse(state.isSurroundOnly());
+    }
+
+    @Test
     void formationSessionIsConsumedOnce() {
         var state = new SwarmState();
         assertTrue(state.beginFormationSession(1L));

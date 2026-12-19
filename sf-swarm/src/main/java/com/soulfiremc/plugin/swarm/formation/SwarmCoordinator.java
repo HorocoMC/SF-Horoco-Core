@@ -18,6 +18,7 @@ import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.block.Block;
 
 /** O(1) Bot-local tick controller backed by the slow-path compiled N-tier tree. */
@@ -582,13 +583,19 @@ public final class SwarmCoordinator {
     /** Keeps swarm-charging Bots on a checked ring; blocked slots are remapped onto a clear approach arc. */
     private static void tickChargeFormation(BotContext context, SwarmState state, LocalPlayer player) {
         var targetName = state.swarmChargeTarget();
-        Player target = targetName == null ? null : EntityFinder.findOnlinePlayerOrNull(player, targetName);
+        Entity target = state.isSurroundOnly()
+            ? findSurroundTarget(state, player, context.resourceLock().currentTick())
+            : targetName == null ? null : EntityFinder.findOnlinePlayerOrNull(player, targetName);
         if (target == null || target == player || target.level() != player.level()
             || target.isRemoved() || !target.isAlive()) {
             state.clearTarget();
-            releaseFormation(context, state);
-            if (state.incrementTargetLostTicks() >= MAX_CHARGE_TARGET_LOST_TICKS) {
-                stopSwarmCommand(context, state);
+            if (state.isSurroundOnly()) {
+                holdPosition(context, context.getAttachmentOrNull(BehaviorState.class));
+            } else {
+                releaseFormation(context, state);
+                if (state.incrementTargetLostTicks() >= MAX_CHARGE_TARGET_LOST_TICKS) {
+                    stopSwarmCommand(context, state);
+                }
             }
             return;
         }
@@ -621,7 +628,11 @@ public final class SwarmCoordinator {
         state.setTarget(position.x(), position.y(), position.z());
         var distanceSquared = player.distanceToSqr(position.x(), position.y(), position.z());
         if (!Double.isFinite(distanceSquared) || distanceSquared <= ARRIVAL_DISTANCE_SQUARED) {
-            releaseFormation(context, state);
+            if (state.isSurroundOnly()) {
+                holdPosition(context, context.getAttachmentOrNull(BehaviorState.class));
+            } else {
+                releaseFormation(context, state);
+            }
             return;
         }
 
@@ -653,11 +664,41 @@ public final class SwarmCoordinator {
         }
     }
 
+    /** Resolve a unique visible target; duplicate names are ambiguous and therefore fail closed. */
+    private static Entity findSurroundTarget(SwarmState state, LocalPlayer self, long currentTick) {
+        var cached = state.surroundEntity();
+        if (cached != null && cached != self && cached.level() == self.level()
+            && !cached.isRemoved() && cached.isAlive()) {
+            return cached;
+        }
+        state.setSurroundEntity(null);
+        if (!(self.level() instanceof ClientLevel level) || !state.shouldLookupSurroundTarget(currentTick)) {
+            return null;
+        }
+        var requestedName = state.swarmChargeTarget();
+        if (requestedName == null) {
+            return null;
+        }
+        Entity found = null;
+        for (Entity candidate : level.entitiesForRendering()) {
+            if (candidate == self || candidate.isRemoved() || !candidate.isAlive()
+                || candidate.level() != level || !candidate.getName().getString().equalsIgnoreCase(requestedName)) {
+                continue;
+            }
+            if (found != null) {
+                return null;
+            }
+            found = candidate;
+        }
+        state.setSurroundEntity(found);
+        return found;
+    }
+
     private static boolean findOpenArcFormationSlot(
         ClientLevel level,
         SwarmState state,
         LocalPlayer player,
-        Player target,
+        Entity target,
         int slotIndex,
         int memberCount,
         FormationSlotCalculator.MutablePosition output
