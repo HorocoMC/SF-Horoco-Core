@@ -1,7 +1,10 @@
 package com.soulfiremc.plugin.behavior.survival;
 
+import net.minecraft.SharedConstants;
+import net.minecraft.server.Bootstrap;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -9,6 +12,13 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class EquipmentDurabilityTest {
+    @BeforeAll
+    static void bootstrapMinecraftRegistries() {
+        SharedConstants.tryDetectVersion();
+        SharedConstants.CHECK_DATA_FIXER_SCHEMA = false;
+        Bootstrap.bootStrap();
+    }
+
     @Test
     void damagedEquipmentMustKeepTheConfiguredSafetyReserve() {
         var shield = new ItemStack(Items.SHIELD);
