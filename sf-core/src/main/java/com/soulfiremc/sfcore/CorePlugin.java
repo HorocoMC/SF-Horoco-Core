@@ -9,10 +9,12 @@ import com.soulfiremc.server.api.event.bot.BotConnectionRemovedEvent;
 import com.soulfiremc.server.api.event.bot.BotDisconnectedEvent;
 import com.soulfiremc.server.api.event.bot.BotPostTickEvent;
 import com.soulfiremc.server.api.event.bot.ChatMessageReceiveEvent;
+import com.soulfiremc.server.api.event.lifecycle.CommandManagerInitEvent;
 import com.soulfiremc.sfcore.api.command.CommandManager;
 import com.soulfiremc.sfcore.api.command.CommandSource;
 import com.soulfiremc.sfcore.api.context.BotContextManager;
 import com.soulfiremc.sfcore.api.event.EventBus;
+import com.soulfiremc.sfcore.command.TerminalCommandBridge;
 import net.lenni0451.lambdaevents.EventHandler;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -24,7 +26,7 @@ public final class CorePlugin extends ExternalPlugin {
     public CorePlugin() {
         super(new PluginInfo(
             "sf-core",
-            "1.2.0",
+            "1.2.1",
             "SoulFire core infrastructure: bot contexts, command dispatch, Tick events, and safe math.",
             "SoulFire",
             "AGPL-3.0-only",
@@ -47,6 +49,13 @@ public final class CorePlugin extends ExternalPlugin {
     @Override
     public void onDisable() {
         CoreRuntime.disable();
+    }
+
+    @EventHandler
+    public void onCommandManagerInit(CommandManagerInitEvent event) {
+        if (CoreRuntime.isEnabled()) {
+            TerminalCommandBridge.register(event);
+        }
     }
 
     @EventHandler

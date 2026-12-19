@@ -13,6 +13,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.concurrent.CompletionException;
+import java.util.function.Consumer;
 
 /** Persistent provider, model, safety, and optional chat-trigger settings command. */
 public final class AiConfigCommand implements TypedSubCommand {
@@ -38,38 +39,44 @@ public final class AiConfigCommand implements TypedSubCommand {
     }
 
     @Override
+    public boolean executeOnceForClientConsole() {
+        return true;
+    }
+
+    @Override
     public void execute(BotContext context, CommandInvocation invocation) {
+        var output = context.commandOutput();
         var args = invocation.positionalArguments();
         if (args.isEmpty() || args.getFirst().equalsIgnoreCase("status")) {
             if (args.size() > 1) {
-                service.queueChatMessage(context, usage());
+                service.queueChatMessage(context, usage(), output);
                 return;
             }
-            service.queueChatMessage(context, format(service.configSnapshot()));
+            service.queueChatMessage(context, format(service.configSnapshot()), output);
             return;
         }
         if (args.getFirst().equalsIgnoreCase("help")) {
-            service.queueChatMessage(context, usage());
+            service.queueChatMessage(context, usage(), output);
             return;
         }
 
         var option = args.getFirst().toLowerCase(Locale.ROOT);
         if (option.equals("preset")) {
             if (args.size() != 2) {
-                service.queueChatMessage(context, "Usage: #aiconfig preset <openai|openrouter|groq|ollama|zhipu>");
+                service.queueChatMessage(context, "Usage: #aiconfig preset <openai|openrouter|groq|ollama|zhipu>", output);
                 return;
             }
             service.applyPresetAsync(args.get(1)).whenComplete((snapshot, failure) ->
-                completeUpdate(context, snapshot, failure));
+                completeUpdate(context, output, snapshot, failure));
             return;
         }
 
         try {
             var update = parseUpdate(option, args);
             service.updateConfigAsync(update).whenComplete((snapshot, failure) ->
-                completeUpdate(context, snapshot, failure));
+                completeUpdate(context, output, snapshot, failure));
         } catch (IllegalArgumentException invalid) {
-            service.queueChatMessage(context, "Invalid AI-agent setting: " + safeError(invalid.getMessage()));
+            service.queueChatMessage(context, "Invalid AI-agent setting: " + safeError(invalid.getMessage()), output);
         }
     }
 
@@ -96,16 +103,21 @@ public final class AiConfigCommand implements TypedSubCommand {
         return builder.build();
     }
 
-    private void completeUpdate(BotContext context, AiAgentConfigSnapshot snapshot, Throwable failure) {
+    private void completeUpdate(
+        BotContext context,
+        Consumer<String> output,
+        AiAgentConfigSnapshot snapshot,
+        Throwable failure
+    ) {
         if (failure != null) {
             var cause = failure;
             while (cause instanceof CompletionException && cause.getCause() != null) {
                 cause = cause.getCause();
             }
-            service.queueChatMessage(context, "Config was not changed: " + safeError(cause.getMessage()));
+            service.queueChatMessage(context, "Config was not changed: " + safeError(cause.getMessage()), output);
             return;
         }
-        service.queueChatMessage(context, "Config saved. " + format(snapshot));
+        service.queueChatMessage(context, "Config saved. " + format(snapshot), output);
     }
 
     private static List<String> parseWhitelist(String value) {

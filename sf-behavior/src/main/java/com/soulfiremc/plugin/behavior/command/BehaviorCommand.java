@@ -13,7 +13,7 @@ import java.util.List;
 abstract class BehaviorCommand implements TypedSubCommand {
     @Override
     public final boolean canExecute(CommandSource source) {
-        return source == CommandSource.IN_GAME_CHAT;
+        return source == CommandSource.IN_GAME_CHAT || source == CommandSource.CLIENT_CONSOLE;
     }
 
     @Override
@@ -29,7 +29,7 @@ abstract class BehaviorCommand implements TypedSubCommand {
 
     protected static void reply(BotContext context, String message) {
         if (!context.isClosed()) {
-            context.connection().sendChatMessage(message);
+            context.sendCommandOutput(message);
         }
     }
 
