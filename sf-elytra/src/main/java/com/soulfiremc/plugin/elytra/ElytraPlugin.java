@@ -36,7 +36,7 @@ public final class ElytraPlugin extends ExternalPlugin {
     public ElytraPlugin() {
         super(new PluginInfo(
             "sf-elytra",
-            "1.2.1",
+            "1.2.2-Beta",
             "Independent per-Bot Elytra flight navigation, firework boosting, and fall rescue.",
             "SoulFire",
             "AGPL-3.0-only",
