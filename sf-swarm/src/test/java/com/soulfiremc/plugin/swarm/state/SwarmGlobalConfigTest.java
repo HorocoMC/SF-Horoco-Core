@@ -41,6 +41,23 @@ class SwarmGlobalConfigTest {
     }
 
     @Test
+    void formationSessionChangesOnlyForNewStartsAndRelaunches() {
+        config.start("Commander", FormationShape.SQUARE, 2);
+        var firstSession = config.formationSession();
+        config.setFormationShape(FormationShape.LINE);
+        assertEquals(firstSession, config.formationSession());
+        config.stop();
+        assertEquals(firstSession, config.formationSession());
+        config.launch();
+        var relaunchedSession = config.formationSession();
+        assertTrue(relaunchedSession > firstSession);
+        config.launch();
+        assertEquals(relaunchedSession, config.formationSession());
+        config.start("Commander", FormationShape.WEDGE, 1);
+        assertTrue(config.formationSession() > relaunchedSession);
+    }
+
+    @Test
     void tierRostersAndTitlesSurviveStopAndLaunch() {
         config.start("Commander", FormationShape.SQUARE, 2);
         config.configureTier(2, "SquadLead", 4);

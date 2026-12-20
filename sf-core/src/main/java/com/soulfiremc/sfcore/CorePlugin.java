@@ -26,7 +26,7 @@ public final class CorePlugin extends ExternalPlugin {
     public CorePlugin() {
         super(new PluginInfo(
             "sf-core",
-            "1.2.1",
+            "1.2.2-Beta",
             "SoulFire core infrastructure: bot contexts, command dispatch, Tick events, and safe math.",
             "SoulFire",
             "AGPL-3.0-only",

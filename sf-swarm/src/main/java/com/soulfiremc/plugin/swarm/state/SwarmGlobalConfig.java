@@ -57,6 +57,7 @@ public final class SwarmGlobalConfig {
         false, "", FormationShape.SQUARE, 2, List.of(), Map.of(), 0L);
     private volatile SwarmTreeCompiler.CompiledTree compiledTree = emptyTree();
     private volatile PositionSnapshot commanderPosition;
+    private volatile long formationSession;
     private volatile String commanderKey = "";
 
     private SwarmGlobalConfig() {
@@ -81,6 +82,7 @@ public final class SwarmGlobalConfig {
             var nextCommanderKey = normalize(checkedCommander);
             var revision = current.revision() + 1L;
             commanderKey = nextCommanderKey;
+            formationSession++;
             configuration = new TreeConfiguration(
                 true,
                 checkedCommander,
@@ -110,8 +112,14 @@ public final class SwarmGlobalConfig {
             if (current.active()) {
                 return;
             }
+            formationSession++;
             configuration = current.withActive(true, current.revision() + 1L);
         }
+    }
+
+    /** Changes only when a formation is started or relaunched, not when its layout changes. */
+    public long formationSession() {
+        return formationSession;
     }
 
     /** Changes only the formation shape while retaining the commander and tier configuration. */
@@ -727,6 +735,19 @@ public final class SwarmGlobalConfig {
                     || configuration.revision() != currentConfiguration.revision()) {
                     continue;
                 }
+                // Compile against one fresh snapshot; unknown, stale or cross-world positions
+                // fall back to deterministic name ordering inside the compiler.
+                var nowNanos = System.nanoTime();
+                var positions = new HashMap<String, PositionSnapshot>();
+                for (var entry : botPositions.entrySet()) {
+                    if (isFresh(entry.getValue(), nowNanos)) {
+                        positions.put(entry.getKey(), entry.getValue());
+                    }
+                }
+                var commander = commanderPosition;
+                if (isFresh(commander, nowNanos)) {
+                    positions.put(normalize(currentConfiguration.commanderName()), commander);
+                }
                 var next = treeCompiler.compile(
                     currentConfiguration.commanderName(),
                     currentConfiguration.formationShape(),
@@ -735,7 +756,7 @@ public final class SwarmGlobalConfig {
                     onlineNames,
                     nextTreeGeneration.incrementAndGet(),
                     currentConfiguration.revision(),
-                    rosterFingerprint);
+                    rosterFingerprint, positions);
                 if (manager.membershipRevision() != rosterFingerprint
                     || configuration.revision() != currentConfiguration.revision()) {
                     continue;

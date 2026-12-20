@@ -7,6 +7,7 @@ import com.soulfiremc.plugin.swarm.formation.SwarmRosterAllocator;
 import com.soulfiremc.plugin.swarm.formation.SwarmTreeCompiler;
 import com.soulfiremc.sfcore.api.context.DisposableAttachment;
 import net.minecraft.core.BlockPos;
+import net.minecraft.world.entity.Entity;
 
 import java.util.Objects;
 import java.util.UUID;
@@ -36,9 +37,14 @@ public final class SwarmState implements DisposableAttachment {
     private volatile String swarmChargeTarget;
     private volatile PortalTransitQueue.Session portalTransitSession;
     private volatile boolean charging;
+    private volatile boolean surroundOnly;
+    private volatile Entity surroundEntity;
+    private long nextSurroundLookupTick;
     private volatile int chargeSlotIndex;
     private volatile int chargeSlotCount = 1;
     private volatile boolean hasAnchor;
+    private volatile boolean inPosition;
+    private long lastFormationSession = Long.MIN_VALUE;
     private volatile double anchorX;
     private volatile double anchorY;
     private volatile double anchorZ;
@@ -135,6 +141,27 @@ public final class SwarmState implements DisposableAttachment {
         return charging;
     }
 
+    public boolean isSurroundOnly() {
+        return surroundOnly;
+    }
+
+    /** Entity references are Bot-tick-owned and must be discarded when the world changes. */
+    public Entity surroundEntity() {
+        return surroundEntity;
+    }
+
+    public void setSurroundEntity(Entity entity) {
+        surroundEntity = entity;
+    }
+
+    public boolean shouldLookupSurroundTarget(long tick) {
+        if (tick < nextSurroundLookupTick) {
+            return false;
+        }
+        nextSurroundLookupTick = tick > Long.MAX_VALUE - 10L ? Long.MAX_VALUE : tick + 10L;
+        return true;
+    }
+
     public PortalTransitQueue.Session portalTransitSession() {
         return portalTransitSession;
     }
@@ -181,6 +208,24 @@ public final class SwarmState implements DisposableAttachment {
 
     public long rosterGeneration() {
         return rosterGeneration;
+    }
+
+    /** Called on the owning Bot tick to initialize a new formation session once. */
+    public synchronized boolean beginFormationSession(long session) {
+        if (lastFormationSession == session) {
+            return false;
+        }
+        lastFormationSession = session;
+        return true;
+    }
+
+    public boolean inPosition() {
+        return inPosition;
+    }
+
+    public synchronized boolean updateInPosition(double distanceSquared) {
+        inPosition = inPosition ? distanceSquared <= 1.25D * 1.25D : distanceSquared <= 0.45D * 0.45D;
+        return inPosition;
     }
 
     public boolean hasAnchor() {
@@ -357,6 +402,7 @@ public final class SwarmState implements DisposableAttachment {
         nextParentLookupTick = 0L;
         portalTransitSession = null;
         hasAnchor = false;
+        inPosition = false;
         hasTarget = false;
         targetLostTicks = 0;
         resetCollisionAvoidance();
@@ -407,6 +453,7 @@ public final class SwarmState implements DisposableAttachment {
         nextParentLookupTick = 0L;
         portalTransitSession = null;
         hasAnchor = false;
+        inPosition = false;
         hasTarget = false;
         targetLostTicks = 0;
         resetCollisionAvoidance();
@@ -431,6 +478,9 @@ public final class SwarmState implements DisposableAttachment {
         treeGeneration = generation;
         swarmChargeTarget = null;
         charging = false;
+        surroundOnly = false;
+        surroundEntity = null;
+        nextSurroundLookupTick = 0L;
         chargeSlotIndex = 0;
         chargeSlotCount = 1;
         movementActive = false;
@@ -442,6 +492,7 @@ public final class SwarmState implements DisposableAttachment {
         nextParentLookupTick = 0L;
         portalTransitSession = null;
         hasAnchor = false;
+        inPosition = false;
         hasTarget = false;
         targetLostTicks = 0;
         resetCollisionAvoidance();
@@ -486,11 +537,22 @@ public final class SwarmState implements DisposableAttachment {
             throw new IllegalArgumentException("charge slot must identify a member in a non-empty group");
         }
         swarmChargeTarget = checked;
+        surroundOnly = false;
+        surroundEntity = null;
+        nextSurroundLookupTick = 0L;
         charging = true;
         chargeSlotIndex = slotIndex;
         chargeSlotCount = memberCount;
         targetLostTicks = 0;
         resetCollisionAvoidance();
+    }
+
+    /** Non-combat drill: occupy ring slots around a visible named entity. */
+    public synchronized void startSwarmSurround(String targetName, int slotIndex, int memberCount) {
+        startSwarmCharge(targetName, slotIndex, memberCount);
+        if (!disposed) {
+            surroundOnly = true;
+        }
     }
 
     /** Clears the charge marker and reports whether this Bot had a swarm-owned combat action. */
@@ -499,6 +561,9 @@ public final class SwarmState implements DisposableAttachment {
             return false;
         }
         charging = false;
+        surroundOnly = false;
+        surroundEntity = null;
+        nextSurroundLookupTick = 0L;
         swarmChargeTarget = null;
         chargeSlotIndex = 0;
         chargeSlotCount = 1;
@@ -519,6 +584,7 @@ public final class SwarmState implements DisposableAttachment {
     }
 
     public synchronized void clearAnchor() {
+        inPosition = false;
         hasAnchor = false;
     }
 
@@ -600,9 +666,13 @@ public final class SwarmState implements DisposableAttachment {
         swarmChargeTarget = null;
         portalTransitSession = null;
         charging = false;
+        surroundOnly = false;
+        surroundEntity = null;
+        nextSurroundLookupTick = 0L;
         chargeSlotIndex = 0;
         chargeSlotCount = 1;
         hasAnchor = false;
+        inPosition = false;
         hasTarget = false;
         targetLostTicks = 0;
         movementActive = false;

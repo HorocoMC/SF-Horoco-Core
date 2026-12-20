@@ -8,7 +8,7 @@ import java.util.Objects;
  * <p>纯函数、无状态、线程安全。公式与 SoulFire 的
  * {@code BotRotationController.calculateLookAtRotation} 保持一致：</p>
  * <ul>
- *   <li>Yaw：{@code degrees(atan2(dz, dx)) - 90}，水平分量为零时使用中性值 0，并规范化到 {@code [-180, 180]}；</li>
+ *   <li>Yaw：{@code degrees(atan2(-dx, dz))}，水平分量为零时使用中性值 0，并规范化到 {@code [-180, 180]}；</li>
  *   <li>Pitch：{@code -degrees(atan2(dy, horizontalDistance))}，钳制到 {@code [-90, 90]}。</li>
  * </ul>
  *
@@ -114,7 +114,7 @@ public final class LookAtCalculator {
         // Yaw has no geometric meaning for a purely vertical direction; choose a stable neutral value.
         var yaw = dx == 0.0D && dz == 0.0D
             ? 0.0F
-            : (float) Math.toDegrees(Math.atan2(dz, dx)) - 90.0F;
+            : (float) Math.toDegrees(Math.atan2(-dx, dz));
         var pitch = (float) -Math.toDegrees(Math.atan2(dy, horizontalDistance));
         return pack(normalizeYaw(yaw), clampPitch(pitch));
     }

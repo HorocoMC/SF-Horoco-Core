@@ -12,6 +12,46 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class SwarmStateTest {
     @Test
+    void surroundAndChargeTransitionsAreExplicitAndReformCanClearThem() {
+        var state = new SwarmState();
+        state.startSwarmSurround("Dummy", 1, 3);
+        assertTrue(state.isCharging());
+        assertTrue(state.isSurroundOnly());
+        assertEquals("Dummy", state.swarmChargeTarget());
+        assertEquals(1, state.chargeSlotIndex());
+        assertEquals(3, state.chargeSlotCount());
+        assertTrue(state.takeSwarmCharge());
+        assertFalse(state.isCharging());
+        assertFalse(state.isSurroundOnly());
+        state.startSwarmCharge("Player", 0, 1);
+        assertTrue(state.isCharging());
+        assertFalse(state.isSurroundOnly());
+        state.dispose();
+        assertFalse(state.isSurroundOnly());
+    }
+
+    @Test
+    void formationSessionIsConsumedOnce() {
+        var state = new SwarmState();
+        assertTrue(state.beginFormationSession(1L));
+        assertFalse(state.beginFormationSession(1L));
+        assertTrue(state.beginFormationSession(2L));
+        assertFalse(state.beginFormationSession(2L));
+    }
+
+    @Test
+    void formationArrivalUsesHysteresisAndClearsWhenAnchorIsLost() {
+        var state = new SwarmState();
+        assertFalse(state.updateInPosition(0.46D * 0.46D));
+        assertTrue(state.updateInPosition(0.45D * 0.45D));
+        assertTrue(state.updateInPosition(1.25D * 1.25D));
+        assertFalse(state.updateInPosition(1.26D * 1.26D));
+        assertTrue(state.updateInPosition(0.0D));
+        state.clearAnchor();
+        assertFalse(state.inPosition());
+    }
+
+    @Test
     void appliesAssignmentAndClearsSlotWithoutDisposingAttachment() {
         var assignment = SwarmRosterAllocator.allocate(java.util.List.of("General", "Soldier"), 1).get("soldier");
         var state = new SwarmState();

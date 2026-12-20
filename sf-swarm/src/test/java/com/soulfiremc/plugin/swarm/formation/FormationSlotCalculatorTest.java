@@ -53,13 +53,20 @@ class FormationSlotCalculatorTest {
         var output = new FormationSlotCalculator.MutablePosition();
         var result = FormationSlotCalculator.toWorldPosition(offset, 10.0D, 64.0D, 20.0D, 0.0F, output);
         assertSame(output, result);
-        assertEquals(12.0D, output.x(), EPSILON);
+        assertEquals(8.0D, output.x(), EPSILON);
         assertEquals(64.0D, output.y(), EPSILON);
         assertEquals(17.0D, output.z(), EPSILON);
 
         FormationSlotCalculator.toWorldPosition(offset, 10.0D, 64.0D, 20.0D, 90.0F, output);
         assertEquals(13.0D, output.x(), EPSILON);
         assertEquals(64.0D, output.y(), EPSILON);
+        assertEquals(18.0D, output.z(), EPSILON);
+
+        FormationSlotCalculator.toWorldPosition(offset, 10.0D, 64.0D, 20.0D, 180.0F, output);
+        assertEquals(12.0D, output.x(), EPSILON);
+        assertEquals(23.0D, output.z(), EPSILON);
+        FormationSlotCalculator.toWorldPosition(offset, 10.0D, 64.0D, 20.0D, 270.0F, output);
+        assertEquals(7.0D, output.x(), EPSILON);
         assertEquals(22.0D, output.z(), EPSILON);
     }
 

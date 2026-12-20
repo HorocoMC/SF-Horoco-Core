@@ -1,6 +1,7 @@
 package com.soulfiremc.plugin.swarm.api;
 
 import com.soulfiremc.plugin.behavior.api.BehaviorAPI;
+import com.soulfiremc.plugin.behavior.controller.MovementHelper;
 import com.soulfiremc.plugin.swarm.formation.SwarmCoordinator;
 import com.soulfiremc.plugin.swarm.formation.SwarmTreeCompiler;
 import com.soulfiremc.plugin.swarm.state.FormationShape;
@@ -10,6 +11,7 @@ import com.soulfiremc.plugin.swarm.state.SwarmTierDefinition;
 import com.soulfiremc.server.bot.BotConnection;
 import com.soulfiremc.sfcore.api.CoreAPI;
 import com.soulfiremc.sfcore.api.context.BotContext;
+import com.soulfiremc.sfcore.api.context.ActionPriority;
 
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -24,13 +26,13 @@ public final class SwarmAPI {
     }
 
     /** Starts or replaces the compatible two-tier default formation. Safe from any caller thread. */
-    public static void start(String commanderName, FormationShape shape, int generalCount) {
+    public static synchronized void start(String commanderName, FormationShape shape, int generalCount) {
         requireCoreEnabled();
         SwarmGlobalConfig.getInstance().start(commanderName, shape, generalCount);
     }
 
     /** Re-launches the last configured commander, tiers, shape, and parent overrides. */
-    public static void launch() {
+    public static synchronized void launch() {
         requireCoreEnabled();
         SwarmGlobalConfig.getInstance().launch();
     }
@@ -71,12 +73,21 @@ public final class SwarmAPI {
     }
 
     /** Stops formation and swarm-launched charge actions, serialized onto each Bot tick queue. */
-    public static void stop() {
-        SwarmGlobalConfig.getInstance().stop();
+    public static synchronized void stop() {
+        var config = SwarmGlobalConfig.getInstance();
+        config.stop();
+        var session = config.formationSession();
         if (!CoreAPI.isEnabled()) {
             return;
         }
-        enqueueForAllBots(SwarmAPI::stopBotSwarmControl);
+        enqueueForAllBots(context -> {
+            synchronized (SwarmAPI.class) {
+                // A delayed stop from an older run must not tear down a newly launched formation.
+                if (!config.isActive() && config.formationSession() == session) {
+                    stopBotSwarmControl(context);
+                }
+            }
+        });
     }
 
     /** Starts an attack for a Bot subtree; a commander root selects the whole tree. */
@@ -85,7 +96,7 @@ public final class SwarmAPI {
     }
 
     /** Charges a Bot subtree toward a player using sf-behavior's serialized attack state. */
-    public static int chargeSubtree(String rootName, String targetName) {
+    public static synchronized int chargeSubtree(String rootName, String targetName) {
         requireCoreEnabled();
         var checkedTarget = requireName(targetName, "target name");
         var checkedRoot = requireName(rootName, "subtree root");
@@ -102,21 +113,68 @@ public final class SwarmAPI {
             throw new IllegalArgumentException("No online Bots are assigned below " + checkedRoot + ".");
         }
         var memberCount = selected.size();
+        var config = SwarmGlobalConfig.getInstance();
+        var session = config.formationSession();
         Consumer<BotContext> action = context -> {
-            var slotIndex = selected.indexOf(normalize(context.getBotName()));
-            if (slotIndex < 0) {
-                return;
+            synchronized (SwarmAPI.class) {
+                if (!config.isActive() || config.formationSession() != session) {
+                    return;
+                }
+                var slotIndex = selected.indexOf(normalize(context.getBotName()));
+                if (slotIndex < 0) {
+                    return;
+                }
+                var state = getState(context);
+                state.beginFormationSession(session);
+                SwarmCoordinator.releaseFormation(context, state);
+                state.startSwarmCharge(checkedTarget, slotIndex, memberCount);
+                BehaviorAPI.getState(context).startAttack(checkedTarget);
             }
-            var state = getState(context);
-            SwarmCoordinator.releaseFormation(context, state);
-            state.startSwarmCharge(checkedTarget, slotIndex, memberCount);
-            BehaviorAPI.getState(context).startAttack(checkedTarget);
+        };
+        return enqueueSelected(selected, action);
+    }
+
+    /** Queue a non-attacking named-entity ring drill for the selected subtree. */
+    public static synchronized int surroundSubtree(String rootName, String targetName) {
+        requireCoreEnabled();
+        var checkedTarget = requireName(targetName, "target name");
+        var checkedRoot = requireName(rootName, "subtree root");
+        var tree = requireCurrentTree();
+        var rootKey = normalize(checkedRoot);
+        if (!rootKey.equals(tree.commanderKey()) && !tree.membersByNormalizedName().containsKey(rootKey)) {
+            throw new IllegalArgumentException("The subtree root must be the commander or an online assigned Bot.");
+        }
+        var selected = selectedSubtree(tree, rootKey);
+        if (selected.isEmpty()) {
+            throw new IllegalArgumentException("No online Bots are assigned below " + checkedRoot + ".");
+        }
+        var config = SwarmGlobalConfig.getInstance();
+        var session = config.formationSession();
+        Consumer<BotContext> action = context -> {
+            synchronized (SwarmAPI.class) {
+                if (!config.isActive() || config.formationSession() != session) {
+                    return;
+                }
+                var index = selected.indexOf(normalize(context.getBotName()));
+                if (index < 0) {
+                    return;
+                }
+                var state = getState(context);
+                SwarmCoordinator.stopSwarmCommand(context, state);
+                SwarmCoordinator.releaseFormation(context, state);
+                var behaviorState = BehaviorAPI.getState(context);
+                behaviorState.stopBehavior();
+                MovementHelper.clearInputIfOwned(context, behaviorState, ActionPriority.COMBAT_FOLLOW,
+                    "sf-behavior:movement");
+                state.beginFormationSession(session);
+                state.startSwarmSurround(checkedTarget, index, selected.size());
+            }
         };
         return enqueueSelected(selected, action);
     }
 
     /** Stops current behavior in a subtree and lets its compiled formation take control again. */
-    public static int reformSubtree(String rootName) {
+    public static synchronized int reformSubtree(String rootName) {
         requireCoreEnabled();
         var checkedRoot = requireName(rootName, "subtree root");
         var tree = requireCurrentTree();
@@ -125,12 +183,26 @@ public final class SwarmAPI {
             throw new IllegalArgumentException("The subtree root must be the commander or an online assigned Bot.");
         }
         var selected = selectedSubtree(tree, rootKey);
+        var config = SwarmGlobalConfig.getInstance();
+        var session = config.formationSession();
         Consumer<BotContext> action = context -> {
-            var swarmState = context.getAttachmentOrNull(SwarmState.class);
-            if (swarmState != null) {
-                SwarmCoordinator.stopSwarmCommand(context, swarmState);
+            synchronized (SwarmAPI.class) {
+                if (!config.isActive() || config.formationSession() != session) {
+                    return;
+                }
+                var swarmState = context.getAttachmentOrNull(SwarmState.class);
+                if (swarmState != null) {
+                    SwarmCoordinator.stopSwarmCommand(context, swarmState);
+                    SwarmCoordinator.releaseFormation(context, swarmState);
+                    swarmState.clearAnchor();
+                    swarmState.clearTarget();
+                }
+                var behaviorState = BehaviorAPI.getState(context);
+                behaviorState.stopBehavior();
+                // Clear only the behavior-owned lease, never overwrite flight or survival input.
+                MovementHelper.clearInputIfOwned(context, behaviorState, ActionPriority.COMBAT_FOLLOW,
+                    "sf-behavior:movement");
             }
-            BehaviorAPI.getState(context).stopBehavior();
         };
         return enqueueSelected(selected, action);
     }
