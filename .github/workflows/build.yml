@@ -52,11 +52,11 @@ jobs:
       - name: Validate wrapper and repository constraints
         run: |
           git show --check --format= --no-ext-diff HEAD
-          if rg -n 'TODO' sf-core/src sf-behavior/src sf-elytra/src sf-swarm/src sf-ai-agent/src; then
+          if rg -n 'TODO' sf-core/src sf-behavior/src sf-elytra/src sf-swarm/src sf-ai-agent/src sf-extension/src; then
             echo '::error::TODO markers are not permitted in the plugin sources.'
             exit 1
           fi
-          if rg -n '\.(parallelStream|stream)\(' sf-core/src/main/java sf-behavior/src/main/java sf-elytra/src/main/java sf-swarm/src/main/java sf-ai-agent/src/main/java; then
+          if rg -n '\.(parallelStream|stream)\(' sf-core/src/main/java sf-behavior/src/main/java sf-elytra/src/main/java sf-swarm/src/main/java sf-ai-agent/src/main/java sf-extension/src/main/java; then
             echo '::error::Stream pipelines are not permitted in the module hot paths.'
             exit 1
           fi
@@ -102,6 +102,7 @@ jobs:
           test -f sf-elytra/build/libs/sf-elytra.jar
           test -f sf-swarm/build/libs/sf-swarm.jar
           test -f sf-ai-agent/build/libs/sf-ai-agent.jar
+          test -f sf-extension/build/libs/sf-extension.jar
 
       - name: Verify JOML Unsafe deprecation warning is absent
         run: |
@@ -171,11 +172,12 @@ jobs:
           elytra_jar=sf-elytra/build/libs/sf-elytra.jar
           swarm_jar=sf-swarm/build/libs/sf-swarm.jar
           ai_agent_jar=sf-ai-agent/build/libs/sf-ai-agent.jar
-          for jar in "$core_jar" "$behavior_jar" "$elytra_jar" "$swarm_jar" "$ai_agent_jar"; do
+          extension_jar=sf-extension/build/libs/sf-extension.jar
+          for jar in "$core_jar" "$behavior_jar" "$elytra_jar" "$swarm_jar" "$ai_agent_jar" "$extension_jar"; do
             test -f "$jar"
             jar tf "$jar" >/dev/null
           done
-          python3 - "$core_jar" "$behavior_jar" "$elytra_jar" "$swarm_jar" "$ai_agent_jar" <<'PY'
+          python3 - "$core_jar" "$behavior_jar" "$elytra_jar" "$swarm_jar" "$ai_agent_jar" "$extension_jar" <<'PY'
           import json
           import sys
           from zipfile import ZipFile
@@ -186,6 +188,7 @@ jobs:
               ("sf-elytra", sys.argv[3], "com.soulfiremc.plugin.elytra.ElytraMod", {"sf-core": "*"}, "com/soulfiremc/plugin/elytra/"),
               ("sf-swarm", sys.argv[4], "com.soulfiremc.plugin.swarm.SwarmMod", {"sf-core": "*", "sf-behavior": "*"}, "com/soulfiremc/plugin/swarm/"),
               ("sf-ai-agent", sys.argv[5], "com.soulfiremc.plugin.aiagent.AiAgentMod", {"sf-core": "*"}, "com/soulfiremc/plugin/aiagent/"),
+              ("sf-extension", sys.argv[6], "com.soulfiremc.plugin.extension.ExtensionMod", {"sf-core": "*"}, "com/soulfiremc/plugin/extension/"),
           ]
           runtime_dependencies = {"fabricloader": ">=0.19.5", "minecraft": "26.3", "soulfire": ">=2.10.10"}
           optional_ai_plugins = {"sf-behavior", "sf-elytra", "sf-swarm"}
@@ -221,9 +224,9 @@ jobs:
                   suggestions = metadata.get("suggests", {})
                   if not optional_ai_plugins.issubset(suggestions):
                       raise SystemExit("sf-ai-agent must suggest, not require, optional companion plugins")
-          print("Validated all five independent plugin JARs, entrypoints, and Fabric metadata.")
+          print("Validated all six independent plugin JARs, entrypoints, and Fabric metadata.")
           PY
-          sha256sum "$core_jar" "$behavior_jar" "$elytra_jar" "$swarm_jar" "$ai_agent_jar" | tee "$RUNNER_TEMP/plugin-jars.sha256"
+          sha256sum "$core_jar" "$behavior_jar" "$elytra_jar" "$swarm_jar" "$ai_agent_jar" "$extension_jar" | tee "$RUNNER_TEMP/plugin-jars.sha256"
 
       - name: Upload sf-core JAR
         uses: actions/upload-artifact@v7
@@ -262,6 +265,14 @@ jobs:
         with:
           name: sf-ai-agent-${{ github.sha }}
           path: sf-ai-agent/build/libs/sf-ai-agent.jar
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload sf-extension JAR
+        uses: actions/upload-artifact@v7
+        with:
+          name: sf-extension-${{ github.sha }}
+          path: sf-extension/build/libs/sf-extension.jar
           if-no-files-found: error
           retention-days: 14
 
@@ -311,12 +322,12 @@ jobs:
             git diff --stat "$RELEASE_TAG" HEAD -- . ':(exclude).github/workflows/build.yml'
             exit 1
           fi
-          for jar in sf-core sf-behavior sf-elytra sf-swarm sf-ai-agent; do
+          for jar in sf-core sf-behavior sf-elytra sf-swarm sf-ai-agent sf-extension; do
             file="$RELEASE_ASSETS_DIR/$jar.jar"
             test -s "$file"
             unzip -tqq "$file"
           done
-          (cd "$RELEASE_ASSETS_DIR" && sha256sum sf-core.jar sf-behavior.jar sf-elytra.jar sf-swarm.jar sf-ai-agent.jar > SHA256SUMS)
+          (cd "$RELEASE_ASSETS_DIR" && sha256sum sf-core.jar sf-behavior.jar sf-elytra.jar sf-swarm.jar sf-ai-agent.jar sf-extension.jar > SHA256SUMS)
           cat "$RELEASE_ASSETS_DIR/SHA256SUMS"
           gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null
 
@@ -331,6 +342,7 @@ jobs:
             "$RELEASE_ASSETS_DIR/sf-elytra.jar" \
             "$RELEASE_ASSETS_DIR/sf-swarm.jar" \
             "$RELEASE_ASSETS_DIR/sf-ai-agent.jar" \
+            "$RELEASE_ASSETS_DIR/sf-extension.jar" \
             "$RELEASE_ASSETS_DIR/SHA256SUMS" \
             --clobber \
             --repo "$GITHUB_REPOSITORY"

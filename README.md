@@ -46,6 +46,7 @@
 | `sf-elytra` | Elytra flight, landing, firework boosting, and fall rescue | `sf-core` | [Download](https://github.com/HorocoMC/SF-Horoco-Core/releases/latest/download/sf-elytra.jar) |
 | `sf-swarm` | N-tier Bot trees, parent assignment, formations, and subtree commands | `sf-core` + `sf-behavior` | [Download](https://github.com/HorocoMC/SF-Horoco-Core/releases/latest/download/sf-swarm.jar) |
 | `sf-ai-agent` | OpenAI-compatible chat and validated Bot actions | `sf-core`; other plugins are optional | [Download](https://github.com/HorocoMC/SF-Horoco-Core/releases/latest/download/sf-ai-agent.jar) |
+| `sf-extension` | PvP/PvE assist: target selection with automatic Bot whitelisting, auto armor, and auto weapon | `sf-core` | [Download](https://github.com/HorocoMC/SF-Horoco-Core/releases/latest/download/sf-extension.jar) |
 
 > **Keep plugin JARs on the same release.** Each module is packaged independently; companion JARs do not bundle one another. `sf-elytra` does not require `sf-behavior`. The AI agent can run without optional companions; their actions are only offered when the corresponding plugin is available.
 
@@ -59,6 +60,7 @@ flowchart LR
     core --> swarm["sf-swarm"]
     behavior --> swarm
     core --> agent["sf-ai-agent"]
+    core --> extension["sf-extension"]
     behavior -. optional runtime API .-> agent
     elytra -. optional runtime API .-> agent
     swarm -. optional runtime API .-> agent
@@ -153,6 +155,22 @@ The swarm plugin compiles a deterministic Bot tree from tier settings, online Bo
 | `#swarm status` | Show the tree |
 | `#swarm stop` | Stop formation and swarm-launched charges |
 
+### ⚔️ PvP/PvE assist — `sf-extension`
+
+Per-Bot PvP/PvE assistance for authorized private sandboxes. Hostile `Enemy` mobs are always eligible; targeting other players is opt-in with `pvp on`, and every SoulFire-managed Bot is automatically whitelisted, so a swarm never attacks its own members. The aura turns through the shared `ROTATION` lease, attacks through `BotAttackSupport` under a `MAIN_HAND_ACTION` lease, and only approaches when it owns `MOVEMENT`. Armor upgrades are paced through the shared inventory limiter and re-check the inventory menu state id before every click; weapon selection only reorders hotbar slots.
+
+| Command | Purpose |
+| --- | --- |
+| `#extension aura [on\|off\|toggle]` | Toggle hostile-mob target assist |
+| `#extension pvp [on\|off\|toggle]` | Opt into player targeting; managed Bots stay whitelisted |
+| `#extension whitelist` | List the automatically whitelisted SoulFire Bots |
+| `#extension armor [on\|off\|toggle]` | Toggle automatic armor equipping |
+| `#extension weapon [on\|off\|toggle]` | Toggle automatic best-weapon selection |
+| `#extension approach [on\|off\|toggle]` | Chase targets that are out of reach |
+| `#extension range <2.0-6.0>` | Set the aura target radius (default 4.5) |
+| `#extension status` | Show this Bot's assist state |
+| `#extension stop` | Disable all assist features and release aura leases |
+
 ### 🤖 AI agent — `sf-ai-agent`
 
 The AI agent uses Java 25 `HttpClient`, virtual threads, and Gson with OpenAI-compatible chat-completion endpoints. Actions are parsed, validated, and dispatched through companion APIs or the Bot tick queue; unavailable companions are late-bound and remain optional.
@@ -195,7 +213,7 @@ Game-chat triggering is **off by default**. To enable it, add explicit player na
 
 ## 🛠️ Build from source
 
-Requires a Java 25 JDK. Build and test all five modules with:
+Requires a Java 25 JDK. Build and test all six modules with:
 
 ```bash
 ./gradlew clean build
@@ -208,7 +226,7 @@ Run focused tests while developing:
 ./gradlew :sf-swarm:test
 ```
 
-The five installable JARs are written to each module's `build/libs/` directory. GitHub Actions builds the pinned SoulFire source, runs the test suite, and verifies each plugin JAR's metadata and independent packaging.
+The six installable JARs are written to each module's `build/libs/` directory. GitHub Actions builds the pinned SoulFire source, runs the test suite, and verifies each plugin JAR's metadata and independent packaging.
 
 ## ⚖️ License
 

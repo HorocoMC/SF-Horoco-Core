@@ -129,7 +129,9 @@ subprojects {
                 ? 'N-tier Bot command trees, collision-aware formations, and swarm command control.'
                 : project.name == 'sf-ai-agent'
                     ? 'Asynchronous, provider-configurable AI agent with safe Bot, Elytra, and swarm actions.'
-                    : 'Per-Bot behavior, movement, combat, and survival automation plugin.'
+                    : project.name == 'sf-extension'
+                        ? 'Per-Bot PvP/PvE assist extension: target selection with automatic Bot whitelisting, auto armor, and auto weapon.'
+                        : 'Per-Bot behavior, movement, combat, and survival automation plugin.'
 
     java {
         toolchain {
