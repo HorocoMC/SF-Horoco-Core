@@ -1,11 +1,11 @@
 # 这里的 Minecraft 版本是插件运行时（SoulFire Fabric 客户端）的编译 API 版本，
-# 不是机器人连接的远程游戏服务器协议版本。SoulFire 2.10.10 基于 Minecraft 26.3；
+# 不是机器人连接的远程游戏服务器协议版本。SoulFire 2.11.1 基于 Minecraft 26.4；
 # 本部署的 Bot 目标协议是 Minecraft 1.21.11，应在 SoulFire 的 Bot/协议设置中选择。
-# SoulFire 2.10.10 的 mod/build.gradle.kts 声明 fabric-loader=0.19.5。
+# SoulFire 2.11.1 的 mod/build.gradle.kts 声明 fabric-loader=0.19.5。
 [versions]
-minecraft = "26.3"
+minecraft = "26.4"
 fabric-loader = "0.19.5"
-soulfire = "2.10.10"
+soulfire = "2.11.1"
 
 [plugins]
 

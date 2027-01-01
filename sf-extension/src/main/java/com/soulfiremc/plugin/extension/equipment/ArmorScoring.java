@@ -5,7 +5,7 @@ import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.item.ItemStack;
 
-/** Armor ranking from 26.3 attribute modifiers, with a durability guard. */
+/** Armor ranking from 26.4 attribute modifiers, with a durability guard. */
 public final class ArmorScoring {
     private static final double ARMOR_WEIGHT = 100.0D;
     private static final double TOUGHNESS_WEIGHT = 50.0D;

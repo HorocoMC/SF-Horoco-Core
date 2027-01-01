@@ -24,7 +24,7 @@ class ElytraControllerTest {
     }
 
     private static void bindItemComponents(Item item, int maxDamage) {
-        // Minecraft 26.3 binds item defaults during data loading; these tests need only durability defaults.
+        // Minecraft 26.4 binds item defaults during data loading; these tests need only durability defaults.
         var holder = item.builtInRegistryHolder();
         if (holder.areComponentsBound()) {
             return;

@@ -6,7 +6,7 @@ import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.item.ItemStack;
 
-/** Hotbar weapon ranking based on 26.3 item attribute modifiers. */
+/** Hotbar weapon ranking based on 26.4 item attribute modifiers. */
 public final class WeaponScoring {
     private static final double BROKEN_DURABILITY_FACTOR = 0.1D;
     private static final int MIN_REMAINING_DURABILITY = 5;

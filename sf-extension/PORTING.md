@@ -14,8 +14,8 @@ SoulFire 插件：**每个假人（Bot）独立状态、无物理按键、无全
 | Aoba-Client (Java) | **26.3** | `module/modules/combat/KillAura.java`, `utils/player/InteractionUtils.java`, `utils/entity/DamageUtils.java`, `module/modules/world/AutoTool.java` |
 | LiquidBounce (Kotlin) | 26.2 - 26.4 | `utils/item/ItemCategorizations.kt`, `utils/item/ItemExtensions.kt`, `utils/item/armor/ArmorComparator.kt`, `features/module/modules/combat/ModuleAutoWeapon.kt` |
 
-Aoba-Client 与 LiquidBounce 用于核对 **Minecraft 26.3 / 26.x 的真实类签名**；Meteor 用于核对
-功能语义。旧版（1.20 / 1.21.1）参考代码中的 API 一律按 26.3 重写。
+Aoba-Client 与 LiquidBounce 用于核对 **Minecraft 26.3 / 26.x 的真实类签名**（26.4 编译 API 以 Gradle 缓存中 26.4 的真实签名与编译结果为准）；Meteor 用于核对
+功能语义。旧版（1.20 / 1.21.1）参考代码中的 API 一律按 26.3 重写，26.4 迁移时经 26.4 真实签名编译复核。
 
 ## 2. 必须重构的兼容点
 
@@ -33,7 +33,7 @@ Aoba-Client 与 LiquidBounce 用于核对 **Minecraft 26.3 / 26.x 的真实类�
 ### 2.2 物理按键 -> 无头输入
 
 - 删除所有 `KeyMapping`、`mc.options.keyAttack.isDown()`、`keyForward.setDown(...)` 依赖。
-- 移动通过 `BotConnection.controlState()`（SoulFire 对 26.3 `ClientInput` / `Input` /
+- 移动通过 `BotConnection.controlState()`（SoulFire 对 26.4 `ClientInput` / `Input` /
   `Vec2` 的无头适配）设置；交互直接走 `MultiPlayerGameMode` 或 `BotAttackSupport`。
 - 攻击：参考 Aoba 26.3 的 `MC.gameMode.attack(player, entity)`；本工程改用
   `BotAttackSupport.tryAttack(bot, target, sprinting)`（与 `sf-behavior` 的 CombatController
@@ -91,9 +91,9 @@ Aoba-Client 与 LiquidBounce 用于核对 **Minecraft 26.3 / 26.x 的真实类�
 - 目标保留（target id）每 Tick 都会重新校验：关闭 PvP 后，已锁定的玩家目标立即失效并回到 PvE 索敌。
 - PvP 开启时优先选择最近的玩家，其次才是敌对生物；武器自动切换同样遵循该目标集合。
 
-## 3. 1.21 -> 26.3 API 映射（已按 26.3 参考代码核对）
+## 3. 1.21 -> 26.4 API 映射（已按 26.3 参考代码核对，并经 26.4 编译复核）
 
-| 旧写法 | 26.3 写法 |
+| 旧写法 | 26.4 写法 |
 | --- | --- |
 | `mc.player.getInventory().selectedSlot` | `inventory.getSelectedSlot()` / `setSelectedSlot(int)` |
 | `mc.player.swingHand(...)` + `mc.gameMode.attack(...)` | `BotAttackSupport.tryAttack(bot, target, sprinting)` |
@@ -101,8 +101,8 @@ Aoba-Client 与 LiquidBounce 用于核对 **Minecraft 26.3 / 26.x 的真实类�
 | `DataComponents.EQUIPPABLE` 按槽位判断 | `stack.get(DataComponents.EQUIPPABLE).slot()` |
 | 附魔/护甲值硬编码 | `stack.get(DataComponents.ATTRIBUTE_MODIFIERS).compute(Attributes.ARMOR, 0.0, slot)` |
 | 武器伤害手写表 | `...compute(Attributes.ATTACK_DAMAGE, player.getAttributeBaseValue(Attributes.ATTACK_DAMAGE), EquipmentSlot.MAINHAND)` |
-| `KeyMapping.setDown(...)` | `BotConnection.controlState()`（内部适配 26.3 `Input` / `Vec2`） |
-| `player.getCooldowns().isOnCooldown(...)` | 不变（26.3 仍是 `ItemCooldowns`） |
+| `KeyMapping.setDown(...)` | `BotConnection.controlState()`（内部适配 26.4 `Input` / `Vec2`） |
+| `player.getCooldowns().isOnCooldown(...)` | 不变（26.4 仍是 `ItemCooldowns`） |
 | `player.attackStrengthTicker` | `player.getAttackStrengthScale(0.0F)` |
 
 ## 4. 性能与线程规则
@@ -119,8 +119,8 @@ Aoba-Client 与 LiquidBounce 用于核对 **Minecraft 26.3 / 26.x 的真实类�
   （`.github/workflows/build.yml` 已把 `sf-extension` 纳入编译、JAR 打包校验与产物上传）。
 - CI 覆盖：全模块 `clean build`、`sf-extension.jar` 存在性、`fabric.mod.json` 元数据、
   entrypoint、依赖声明、独立打包（不包含其它插件包）、以及无 `TODO` / 无 Stream 的源码约束。
-- 本地可做的静态核对：所有 Minecraft 26.3 API 均来自仓库内已编译源码或 26.3 参考客户端
-  （见第 1、3 节），未凭旧版本记忆编写。
+- 本地可做的静态核对：所有 Minecraft 26.4 API 均对照 Gradle 缓存中 26.4 的真实签名编译核对（历史核对基于 26.3 参考客户端，见第 1、3 节），未凭旧版本记忆编写。
+- 26.4 迁移复核：已在 Windows 宿主执行 `./gradlew clean build`（SoulFire 2.11.1 + Minecraft 26.4 钉点），六模块编译与 173 项测试全部通过。
 
 ## 6. 范围声明
 

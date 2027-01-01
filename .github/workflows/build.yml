@@ -62,16 +62,16 @@ jobs:
           fi
           test -x ./gradlew
           grep -Fxq 'toolchainVersion=25' gradle/gradle-daemon-jvm.properties
-          grep -Fxq 'minecraft_version=26.3' gradle.properties
-          grep -Fxq 'soulfire_version=2.10.10' gradle.properties
+          grep -Fxq 'minecraft_version=26.4' gradle.properties
+          grep -Fxq 'soulfire_version=2.11.1' gradle.properties
           ./gradlew --version
 
-      - name: Fetch pinned SoulFire 2.10.10 source
+      - name: Fetch pinned SoulFire 2.11.1 source
         run: |
           mkdir -p .ci
-          git clone --depth 1 --branch 2.10.10 https://github.com/soulfiremc-com/SoulFire.git .ci/soulfire
-          test "$(git -C .ci/soulfire rev-parse HEAD)" = "cc79952a21e8b956b55d0e7d5f8e349c097aea7d"
-          grep -Fxq 'maven_version=2.10.10' .ci/soulfire/gradle.properties
+          git clone --depth 1 --branch 2.11.1 https://github.com/soulfiremc-com/SoulFire.git .ci/soulfire
+          test "$(git -C .ci/soulfire rev-parse HEAD)" = "a27d59e206ec5ae569585c3077f77cbdf5fbb9fe"
+          grep -Fxq 'maven_version=2.11.1' .ci/soulfire/gradle.properties
 
       - name: Build SoulFire mod into the local Maven repository
         id: upstream
@@ -84,7 +84,7 @@ jobs:
 
       - name: Verify SoulFire mod was published locally
         run: |
-          artifact="$HOME/.m2/repository/com/soulfiremc/mod/2.10.10/mod-2.10.10.jar"
+          artifact="$HOME/.m2/repository/com/soulfiremc/mod/2.11.1/mod-2.11.1.jar"
           if [[ ! -f "$artifact" ]]; then
             echo "::error title=SoulFire Maven artifact missing::Expected $artifact after publishing the pinned SoulFire source."
             exit 1
@@ -126,7 +126,7 @@ jobs:
 
           if os.environ["UPSTREAM_OUTCOME"] == "failure":
               log_path = Path(os.environ["UPSTREAM_LOG"])
-              title = "SoulFire 2.10.10 source build failure"
+              title = "SoulFire 2.11.1 source build failure"
           else:
               log_path = Path(os.environ["BUILD_LOG"])
               title = "Plugin Gradle build failure"
@@ -190,7 +190,7 @@ jobs:
               ("sf-ai-agent", sys.argv[5], "com.soulfiremc.plugin.aiagent.AiAgentMod", {"sf-core": "*"}, "com/soulfiremc/plugin/aiagent/"),
               ("sf-extension", sys.argv[6], "com.soulfiremc.plugin.extension.ExtensionMod", {"sf-core": "*"}, "com/soulfiremc/plugin/extension/"),
           ]
-          runtime_dependencies = {"fabricloader": ">=0.19.5", "minecraft": "26.3", "soulfire": ">=2.10.10"}
+          runtime_dependencies = {"fabricloader": ">=0.19.5", "minecraft": "26.4", "soulfire": ">=2.11.1"}
           optional_ai_plugins = {"sf-behavior", "sf-elytra", "sf-swarm"}
           module_packages = {mod_id: package for mod_id, _, _, _, package in expected}
           for mod_id, jar_path, entrypoint, dependencies, own_package in expected:

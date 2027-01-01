@@ -19,7 +19,7 @@ import net.lenni0451.lambdaevents.EventHandler;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-/** SoulFire 2.10.10 plugin entry point and event bridge. */
+/** SoulFire 2.11.1 plugin entry point and event bridge. */
 public final class CorePlugin extends ExternalPlugin {
     private static final Logger LOGGER = LoggerFactory.getLogger(CorePlugin.class);
 

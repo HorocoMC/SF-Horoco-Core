@@ -1,4 +1,4 @@
-// Shared Java 25, Minecraft 26.3, Fabric Loader, SoulFire, and Loom configuration lives in root build.gradle.
+// Shared Java 25, Minecraft 26.4, Fabric Loader, SoulFire, and Loom configuration lives in root build.gradle.
 dependencies {
     // Source-level dependency on the sf-core API; the plugin JAR never bundles sf-core classes.
     compileOnly project(path: ':sf-core', configuration: 'namedElements')

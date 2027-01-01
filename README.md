@@ -73,13 +73,13 @@ The configured swarm commander is tier 0; Bot tiers begin at 1. Dashed arrows sh
 | Component | Version |
 | --- | --- |
 | Java runtime and build toolchain | 25 |
-| SoulFire | 2.10.10+ |
-| Host Minecraft API | 26.3 |
+| SoulFire | 2.11.1+ |
+| Host Minecraft API | 26.4 |
 | Fabric Loader | 0.19.5+ |
 | Fabric Loom | 1.19.7 (build only) |
 | Remote Bot server protocol | 1.20.1+ through SoulFire/ViaVersion |
 
-> **Host vs. Bot version:** These plugins compile against SoulFire's Minecraft 26.3 host API. Each Bot's remote server protocol is selected separately by SoulFire/ViaVersion. Inventory actions use the host API `MultiPlayerGameMode.handleContainerInput(..., ContainerInput, ...)`.
+> **Host vs. Bot version:** These plugins compile against SoulFire's Minecraft 26.4 host API. Each Bot's remote server protocol is selected separately by SoulFire/ViaVersion. Inventory actions use the host API `MultiPlayerGameMode.handleContainerInput(..., ContainerInput, ...)`.
 
 ## ⚙️ Runtime model
 
@@ -207,7 +207,7 @@ Game-chat triggering is **off by default**. To enable it, add explicit player na
 ## 🩺 Troubleshooting
 
 - **A plugin does not load:** check the required-plugin column in [Quick install](#-quick-install), Java/Fabric versions, and that all installed plugin JARs come from the same release.
-- **A server-version mismatch is confusing:** Minecraft 26.3 is the SoulFire host API version; the Bot's remote server protocol is handled separately by SoulFire/ViaVersion.
+- **A server-version mismatch is confusing:** Minecraft 26.4 is the SoulFire host API version; the Bot's remote server protocol is handled separately by SoulFire/ViaVersion.
 - **AI chat does not respond:** game-chat triggers are opt-in. Verify the whitelist, wake word, and `#aiconfig chat on`; for direct commands, use a trusted console/internal source.
 - **An AI provider request fails:** use `#aiconfig status` to check the endpoint/model configuration. Requests have a fixed 15-second deadline; the API key is stored locally in the config file.
 
