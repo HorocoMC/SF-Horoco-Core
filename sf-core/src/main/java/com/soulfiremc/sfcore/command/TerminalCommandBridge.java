@@ -14,7 +14,9 @@ import com.soulfiremc.sfcore.api.command.ISubCommand;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.CompletableFuture;
@@ -31,7 +33,7 @@ public final class TerminalCommandBridge {
     private TerminalCommandBridge() {
     }
 
-    /** Called from SoulFire 2.10.10's command-manager initialization event. */
+    /** Called from SoulFire 2.11.1's command-manager initialization event. */
     public static void register(CommandManagerInitEvent event) {
         if (event == null || event.commandManager() == null) {
             return;
@@ -120,19 +122,33 @@ public final class TerminalCommandBridge {
      * {@code bot} selector adds a bot-id restriction to the same stack, which this API preserves.
      */
     private static List<BotConnection> visibleOnlineBots(CommandSourceStack source) {
-        return source.getVisibleInstances().stream()
-            .flatMap(instance -> source.getInstanceVisibleBots(instance).stream())
-            .filter(bot -> !bot.isDisconnecting())
-            .distinct()
-            .sorted(Comparator.comparing(BotConnection::accountName, String.CASE_INSENSITIVE_ORDER)
-                .thenComparing(bot -> bot.accountProfileId().toString()))
-            .toList();
+        // Same semantics as the former stream pipeline: encounter order preserved,
+        // first-seen dedup via LinkedHashSet (Stream.distinct()), stable sort via
+        // List.sort (TimSort), and an unmodifiable result via List.copyOf (Stream.toList()).
+        var seen = new LinkedHashSet<BotConnection>();
+        for (var instance : source.getVisibleInstances()) {
+            for (var bot : source.getInstanceVisibleBots(instance)) {
+                if (!bot.isDisconnecting()) {
+                    seen.add(bot);
+                }
+            }
+        }
+        var result = new ArrayList<>(seen);
+        result.sort(Comparator.comparing(BotConnection::accountName, String.CASE_INSENSITIVE_ORDER)
+            .thenComparing(bot -> bot.accountProfileId().toString()));
+        return List.copyOf(result);
     }
 
     private static List<ISubCommand> sortedCommands() {
-        return CommandManager.getInstance().allCommands().stream()
-            .sorted(Comparator.comparing(TerminalCommandBridge::normalizedName))
-            .toList();
+        // Same semantics as the former stream pipeline: iteration order of allCommands()
+        // preserved, stable sort with the identical comparator via List.sort (TimSort),
+        // and an unmodifiable result via List.copyOf (Stream.toList()).
+        var result = new ArrayList<ISubCommand>();
+        for (var command : CommandManager.getInstance().allCommands()) {
+            result.add(command);
+        }
+        result.sort(Comparator.comparing(TerminalCommandBridge::normalizedName));
+        return List.copyOf(result);
     }
 
     private static boolean isAllowedFromConsole(ISubCommand command) {
